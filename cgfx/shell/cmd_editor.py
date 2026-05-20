@@ -1,32 +1,33 @@
 import msvcrt
 
-class Keys:
-    UP = b'\x1bH'
-    DOWN = b'\x1bP'
-    LEFT = b'\x1bK'
-    RIGHT = b'\x1bM'
-    ENTER = b'\r'
-    BACKSPACE = b'\x08'
-    DELETE = b'\x1bS'
-    ESCAPE = b'\x1b'
-    HOME = b'\x1bG'
-    END = b'\x1bO'
-
 class CmdEditor:
+    class Keys:
+        UP = b'\x1bH'
+        DOWN = b'\x1bP'
+        LEFT = b'\x1bK'
+        RIGHT = b'\x1bM'
+        ENTER = b'\r'
+        BACKSPACE = b'\x08'
+        DELETE = b'\x1bS'
+        ESCAPE = b'\x1b'
+        HOME = b'\x1bG'
+        END = b'\x1bO'
+
     def __init__(m): m._buffer = []; m._pos = 0
 
     def readline(m) -> str | None:
         """Simple loop to edit the buffer until Enter is pressed."""
+        m._buffer.clear(); m._pos = 0
         while True:
             match (key := m._getKey()):
-                case Keys.ENTER: break
-                case Keys.ESCAPE: m._buffer.clear(); break
-                case Keys.HOME: m.Pos= 0
-                case Keys.END: m.Pos= len(m._buffer)
-                case Keys.LEFT: m.Pos-= (m.Pos > 0)
-                case Keys.RIGHT: m.Pos+= m.Pos < len(m._buffer)
-                case Keys.DELETE if m.Pos < len(m._buffer): m._buffer.pop(m.Pos); m.Pos= None
-                case Keys.BACKSPACE if len(m._buffer) > 0: m._buffer.pop(m.Pos - 1); m.Pos-= 1
+                case m.Keys.ENTER: break
+                case m.Keys.ESCAPE: m._buffer.clear(); break
+                case m.Keys.HOME: m.Pos= 0
+                case m.Keys.END: m.Pos= len(m._buffer)
+                case m.Keys.LEFT: m.Pos-= (m.Pos > 0)
+                case m.Keys.RIGHT: m.Pos+= m.Pos < len(m._buffer)
+                case m.Keys.DELETE if m.Pos < len(m._buffer): m._buffer.pop(m.Pos); m.Pos= None
+                case m.Keys.BACKSPACE if len(m._buffer) > 0: m._buffer.pop(m.Pos - 1); m.Pos-= 1
                 # TODO: add Keys.UP, Keys.DOWN for command history
                 case _ if key[0] >= 32: # Printable characters
                     char = key.decode('ascii', errors='ignore')
@@ -56,4 +57,4 @@ class CmdEditor:
     @staticmethod
     def _getKey() -> bytes:
         """Waits for a keypress and returns the character."""
-        return ch if (ch := msvcrt.getch())[0] not in b'\x00\xe0' else (Keys.ESCAPE + msvcrt.getch())
+        return ch if (ch := msvcrt.getch())[0] not in b'\x00\xe0' else (CmdEditor.Keys.ESCAPE + msvcrt.getch())

@@ -3,6 +3,37 @@ import sys
 
 NoMore = object()
 
+class ustr(str):
+    def __new__(cls, value='', *args, **kwargs):
+        instance = super().__new__(cls, value)
+        instance._folded = instance.casefold()
+        return instance
+
+    def __eq__(m, other):
+        return isinstance(other, str) and m._folded == (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __ne__(m, other):
+        return isinstance(other, str) and m._folded != (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __lt__(m, other):
+        if not isinstance(other, str): return NotImplemented
+        return m._folded < (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __le__(m, other):
+        if not isinstance(other, str): return NotImplemented
+        return m._folded <= (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __gt__(m, other):
+        if not isinstance(other, str): return NotImplemented
+        return m._folded > (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __ge__(m, other):
+        if not isinstance(other, str): return NotImplemented
+        return m._folded >= (other._folded if isinstance(other, ustr) else other.casefold())
+
+    def __hash__(m):
+        return hash(m._folded)
+
 T = TypeVar('T')
 
 def format_hex_dump(data: bytes) -> str:
@@ -35,20 +66,10 @@ def format_hex_dump(data: bytes) -> str:
 def format_properties(obj: Any, delimiter: str = ",", max_width: int = sys.maxsize) -> str:
     if obj is None: return "~"
 
-    attr_source = obj
-    props = [name for name in dir(attr_source) if not name.startswith('_')]
-
-    lines = []
-    for name in props:
-        try:
-            val = getattr(attr_source, name)
-            if callable(val): continue
-            lines.append(f"{name}\t{_to_single_string(val, delimiter)}")
-        except AttributeError:
-            continue
-
-    expanded = list(_expand_tabs(lines, max_width=max_width))
-    return "\n".join(expanded)
+    # props = [name for name in dir(obj) if not name.startswith('_')]
+    props = [n for n in dir(obj) if not n.startswith('_') and not callable(getattr(obj, n, None))]
+    lines = [ f"{name}\t{_to_single_string(getattr(obj, name, None), delimiter)}" for name in props ]
+    return "\n".join(_expand_tabs(lines, max_width=max_width))
 
 
 def format_as_table(items: Iterable[T], max_width: int = sys.maxsize, array_delimiter: str = ",", include_header: bool = True, indent: int = 0) -> str:
@@ -62,17 +83,11 @@ def _to_tabbed_text(items: Iterable[T], array_delimiter: str = ",", include_head
 
     # Use the first instance to determine properties
     props = [n for n in dir(first) if not n.startswith('_') and not callable(getattr(first, n, None))]
-    
+
     if include_header: yield "\t".join(props)
-    
+
     def get_row(item):
-        values = []
-        for p in props:
-            try:
-                values.append(_to_single_string(getattr(item, p), array_delimiter))
-            except AttributeError:
-                values.append("~")
-        return "\t".join(values)
+        return "\t".join(_to_single_string(getattr(item, p, None), array_delimiter) for p in props)
 
     yield get_row(first)
     for item in it:
@@ -81,40 +96,47 @@ def _to_tabbed_text(items: Iterable[T], array_delimiter: str = ",", include_head
 def _expand_tabs(items: Iterable[str], max_width: int = sys.maxsize, header_included: bool = False, indent: int = 0) -> Iterable[str]:
     if max_width < 0: raise ValueError("max_width")
 
-    it = iter(items)
+    it = items
     queue = []
-    cwidths = [0] * 20
+    cwidths = []
 
     # Peek up to 1000 items to calculate column widths
     for i, s in zip(range(1000), it):
         queue.append(s)
-        if not header_included or i != 0:
-            fields = s.split('\t')
-            _accumulate_col_widths(cwidths, [len(f) for f in fields], max, max_width)
+        if header_included and i == 0: continue
+        _accumulate_col_widths(cwidths, [len(f) for f in s.split('\t')], max, max_width)
 
     if header_included and len(queue) > 0:
         fields = queue[0].split('\t')
         _accumulate_col_widths(cwidths, [len(f) for f in fields], max, max_width)
 
-    pad = ' ' * indent
+    pad = (' '*indent)
     cformats = [f"{{:<{width + (2 * (width > 0))}}}" for width in cwidths]
     if cformats: cformats[-1] = "{}" # Avoid padding last column
 
+    "".format()
+
+    # noinspection PyTypeChecker
     def format_line(line):
         fields = line.split('\t')
-        formatted_fields = [fmt.format(_trim_with_ellipses(f, w)) for f, fmt, w in zip(fields, cformats, cwidths)]
-        return pad + "".join(formatted_fields)
+        formatted_fields = map(lambda f, fmt, w: fmt.format(_trim_with_ellipses(f, w)), fields, cformats, cwidths)
+        return "".join(formatted_fields)
 
-    for item in queue: yield format_line(item)
-    for item in it: yield format_line(item)
+    for item in queue: yield pad + format_line(item)
+    for item in [*it][len(queue):]: yield pad + format_line(item)  # TODO: This method should iterate once over items
 
-def _format_named_values(items: Iterable[T], name_func: Callable[[T], str], value_func: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
+def _format_named_values(items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
     lines = []
     for item in items:
-        name = name_func(item)
-        val = _to_single_string(value_func(item), delimiter)
-        lines.append(f"{name}\t{val}")
+        val = _to_single_string(valueOf(item), delimiter)
+        lines.append(f"{nameOf(item)}\t{val}")
     return _expand_tabs(lines)
+
+def unique(items: Iterable[T]) -> Optional[T]:
+    """Returns the single element of an iterable, or None if empty or has multiple items."""
+    it = iter(items)
+    first = next(it, NoMore)
+    return first if first is not NoMore and next(it, NoMore) is NoMore else None
 
 # Implementation Helpers
 

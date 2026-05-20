@@ -1,15 +1,14 @@
 from .cmd_args import CmdArgs
 from .cmd_editor import CmdEditor
+from .cmd_shell import CommandShell
 
 class ConsoleOut:
-    def __init__(m):
-        m.buffer = []
+    def __init__(m, end='\n'):
+        m._end= end
 
     def __lshift__(m, value):
-        print(value, flush=True)
+        print(value, end= m._end, flush=True)
         return m
 
-    def __str__(m):
-        return ''.join(map(str, m.buffer))
-
 cout= ConsoleOut()
+chout= ConsoleOut('')
