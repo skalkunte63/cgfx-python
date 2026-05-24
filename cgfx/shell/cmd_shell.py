@@ -4,7 +4,7 @@ import inspect
 from .cmd_args import CmdArgs
 from .cmd_editor import CmdEditor
 from typing import Iterable, Any
-from ..str_extensions import unique
+from ..iterables import unique
 
 
 # TODO: Move to tracing
@@ -51,9 +51,9 @@ class CommandShell:
 
     def __get_commands(m) -> dict:
         """
-        Returns a dictionary where the key is the name of each method 
-        ending with 'Cmd' and the value is the method object.
-        Only methods that accept a single CmdArgs object are returned.
+        Returns a dictionary where the key is the name of the discovered command
+        and the value is the method object. Only methods that accept a single CmdArgs object
+        are considered command handlers.
         """
         def _is_valid_cmd(method):
             if not (inspect.ismethod(method) and method.__name__.endswith("Cmd")): return False

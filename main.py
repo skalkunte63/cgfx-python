@@ -2,8 +2,9 @@ from collections import namedtuple
 import sys
 import ctypes
 from cgfx.shell import CmdArgs, CmdEditor, cout, chout, CommandShell
-from cgfx.str_extensions import *
-from cgfx.str_extensions.str_utilities import ustr
+from cgfx.strings import *
+from cgfx.strings import ustr
+from cgfx.iterables import unique
 
 
 class MainShell(CommandShell):

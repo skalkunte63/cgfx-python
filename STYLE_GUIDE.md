@@ -46,6 +46,7 @@ This document defines the coding standards and idiomatic patterns preferred for 
 
 #### 5. Class Design
 *   **Method Receiver Name**: Use `m` as the name for the first argument of instance methods (the receiver) instead of the traditional `self`.
+*   **Binary Operator Parameters**: For binary operator functions (e.g., `__eq__`, `__lt__`, `__lshift__`), use `that` as the name for the second parameter instead of the traditional `other`.
 *   **Property Decorators**: Use `@property` and `@setter` for attribute encapsulation instead of getter/setter methods.
 *   **Nested Classes**: Use nested classes for internal data structures or constants that are only relevant to the parent class (e.g., `LineEditor.Keys`).
 *   **Static Methods**: Use `@staticmethod` for utility functions that belong to a class's namespace but do not require access to the instance or class state.
@@ -58,7 +59,17 @@ This document defines the coding standards and idiomatic patterns preferred for 
 
 #### 7. Dependencies and Imports
 *   **Direct vs. Package Imports**: Modules within the same package should generally be exposed via the package's `__init__.py` to allow simplified imports (e.g., `from cgfx.shell import CmdArgs`).
+*   **Module Identity**: For modules that serve as a cohesive package, the primary implementation should reside in a file named after the module itself (e.g., `cgfx/strings/strings.py` within the `cgfx.strings` package). This clarifies the core logic's location and aligns with the package's identity.
 
 #### 8. Type Annotations
 *   **Mandatory Type Hints**: Include type hints whenever possible in method signatures (parameters and return types) and type definitions (variables, attributes) to improve IDE autocompletion and static analysis.
 *   **Standard Types**: Use the `typing` module or built-in collection types (e.g., `list[str]`, `dict[str, Any]`).
+
+#### 9. Layout and Formatting
+*   **Single-Statement Bodies**: For properties, functions, match cases, or conditionals where the body is a single statement, it may be kept on the same line as the colon to improve conciseness.
+    *   **Preferred**: `def Name(m) -> str: return m._name` or `case _: return False`
+    *   **Avoid**:
+        ```python
+        def Name(m) -> str:
+            return m._name
+        ```

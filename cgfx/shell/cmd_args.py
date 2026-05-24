@@ -1,5 +1,6 @@
 from typing import Any, Iterable
-from cgfx.str_extensions.str_utilities import unique, ustr
+from cgfx.strings import ustr
+from cgfx.iterables import unique
 
 class CmdArgs(Iterable[str]):
     def __init__(m, name: str, args: list[str]) -> None:

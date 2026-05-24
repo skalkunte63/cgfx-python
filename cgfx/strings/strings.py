@@ -1,38 +1,7 @@
 from typing import Iterable, Any, Callable, TypeVar, List, Optional
 import sys
+from cgfx.iterables import NoMore
 
-NoMore = object()
-
-class ustr(str):
-    def __new__(cls, value='', *args, **kwargs):
-        instance = super().__new__(cls, value)
-        instance._folded = instance.casefold()
-        return instance
-
-    def __eq__(m, other):
-        return isinstance(other, str) and m._folded == (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __ne__(m, other):
-        return isinstance(other, str) and m._folded != (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __lt__(m, other):
-        if not isinstance(other, str): return NotImplemented
-        return m._folded < (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __le__(m, other):
-        if not isinstance(other, str): return NotImplemented
-        return m._folded <= (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __gt__(m, other):
-        if not isinstance(other, str): return NotImplemented
-        return m._folded > (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __ge__(m, other):
-        if not isinstance(other, str): return NotImplemented
-        return m._folded >= (other._folded if isinstance(other, ustr) else other.casefold())
-
-    def __hash__(m):
-        return hash(m._folded)
 
 T = TypeVar('T')
 
@@ -131,12 +100,6 @@ def _format_named_values(items: Iterable[T], nameOf: Callable[[T], str], valueOf
         val = _to_single_string(valueOf(item), delimiter)
         lines.append(f"{nameOf(item)}\t{val}")
     return _expand_tabs(lines)
-
-def unique(items: Iterable[T]) -> Optional[T]:
-    """Returns the single element of an iterable, or None if empty or has multiple items."""
-    it = iter(items)
-    first = next(it, NoMore)
-    return first if first is not NoMore and next(it, NoMore) is NoMore else None
 
 # Implementation Helpers
 
