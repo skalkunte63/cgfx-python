@@ -1,5 +1,6 @@
-from typing import Iterable, Any, Callable, TypeVar, List, Optional
+from typing import Iterable, Any, Callable, TypeVar, List
 import sys
+import inspect
 from cgfx.iterables import NoMore
 
 
@@ -50,8 +51,7 @@ def _to_tabbed_text(items: Iterable[T], array_delimiter: str = ",", include_head
     it = iter(items)
     if (first := next(it, NoMore)) is NoMore: return
 
-    # Use the first instance to determine properties
-    props = [n for n in dir(first) if not n.startswith('_') and not callable(getattr(first, n, None))]
+    props = getattr(first, "_fields", [n for n in dir(first) if not n.startswith('_')])
 
     if include_header: yield "\t".join(props)
 
@@ -65,34 +65,31 @@ def _to_tabbed_text(items: Iterable[T], array_delimiter: str = ",", include_head
 def _expand_tabs(items: Iterable[str], max_width: int = sys.maxsize, header_included: bool = False, indent: int = 0) -> Iterable[str]:
     if max_width < 0: raise ValueError("max_width")
 
-    it = items
+    it = iter(items)
     queue = []
-    cwidths = []
+    cWidths = []
 
     # Peek up to 1000 items to calculate column widths
-    for i, s in zip(range(1000), it):
+    for _ in range(1000):
+        if (s := next(it, NoMore)) is NoMore: break
         queue.append(s)
-        if header_included and i == 0: continue
-        _accumulate_col_widths(cwidths, [len(f) for f in s.split('\t')], max, max_width)
+        if header_included and len(queue) == 1: continue
+        _accumulate_col_widths(cWidths, [len(f) for f in s.split('\t')], max, max_width)
 
-    if header_included and len(queue) > 0:
-        fields = queue[0].split('\t')
-        _accumulate_col_widths(cwidths, [len(f) for f in fields], max, max_width)
+    if header_included and queue:
+        _accumulate_col_widths(cWidths, [len(f) for f in queue[0].split('\t')], max, max_width)
 
-    pad = (' '*indent)
-    cformats = [f"{{:<{width + (2 * (width > 0))}}}" for width in cwidths]
-    if cformats: cformats[-1] = "{}" # Avoid padding last column
+    pad = ' ' * indent
+    cFormats = [f"{{:<{w + (2 * (w > 0))}}}" for w in cWidths]
+    if cFormats: cFormats[-1] = "{}"
 
-    "".format()
-
-    # noinspection PyTypeChecker
-    def format_line(line):
+    def format_line(line: str) -> str:
         fields = line.split('\t')
-        formatted_fields = map(lambda f, fmt, w: fmt.format(_trim_with_ellipses(f, w)), fields, cformats, cwidths)
-        return "".join(formatted_fields)
+        formatted = [fmt.format(_trim_with_ellipses(f, w)) for f, fmt, w in zip(fields, cFormats, cWidths)]
+        return pad + "".join(formatted)
 
-    for item in queue: yield pad + format_line(item)
-    for item in [*it][len(queue):]: yield pad + format_line(item)  # TODO: This method should iterate once over items
+    for item in queue: yield format_line(item)
+    for item in it: yield format_line(item)
 
 def _format_named_values(items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
     lines = []
@@ -115,9 +112,16 @@ def _trim_with_ellipses(s: str, max_len: int) -> str:
 
 def _to_single_string(prop_val: Any, delimiter: str) -> str:
     if prop_val is None: return "~"
-    
-    # In Python, check for iterables that are not strings or bytes
-    if isinstance(prop_val, (list, tuple, set, range)):
-        return delimiter.join(map(str, prop_val))
-    
+
+    if inspect.isclass(prop_val): return getattr(prop_val, "__name__", str(prop_val))
+
+    if callable(prop_val):
+        try:
+            name = getattr(prop_val, "__name__", "unknown")
+            sig = inspect.signature(prop_val)
+            return f"def {name}{sig}: ..."
+        except (ValueError, TypeError): return str(prop_val)
+
+    if isinstance(prop_val, (list, tuple, set, range)): return delimiter.join(map(str, prop_val))
+
     return str(prop_val)
