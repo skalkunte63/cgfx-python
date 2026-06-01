@@ -1,47 +1,20 @@
-from typing import Any, Iterable
+from collections import namedtuple
+from typing import Any, Iterable, Sequence
 from cgfx.strings import ustr
-from cgfx.iterables import unique
+from cgfx.iterables import unique, first
 from ..core import Try, errors, asType
 
+def output_debug_string(s: str):
+    import ctypes
+    ctypes.windll.kernel32.OutputDebugStringW(s)
+
 class CmdArgs(Iterable[str]):
-    class _Options:
-        def __init__(m, argv: list[str]) -> None:
-            options = {
-                parts[0]: (parts[1] if len(parts) > 1 else "\0")
-                for a in argv if a.startswith("/")
-                for parts in [a[1:].split(":", 1)]
-            }
-            m._options = options
-
-        def __getitem__(m, key: str | tuple[str, Any]) -> Any:
-            return m._get_option(*key) if isinstance(key, tuple) else m._get_option(key)
-
-        def get(m, name: str, def_value: Any = None) -> Any:
-            return m._get_option(name, def_value)
-
-        def __contains__(m, name: str) -> bool:
-            return any(name.startswith(k) for k in m._options)
-
-        def _get_option(m, name: str, def_value: Any = None) -> Any:
-            matches = sorted(
-                ((k, v) for k, v in m._options.items() if name.startswith(k)),
-                key=lambda x: x[0],
-                reverse=True
-            )
-            if not matches: return def_value
-
-            val = matches[0][1]
-            if def_value is not None and not isinstance(val, type(def_value)):
-                return Try(lambda: type(def_value)(val), onErr=lambda _: def_value)
-            return val
-
-
     def __init__(m, name: str, args: list[str]) -> None:
         argv = [a or "" for a in args]
 
         m._name = ustr(name or "")
         m._raw_args = argv
-        m._positional = [a for a in argv if not a.startswith("/")]
+        m._positional = tuple(a for a in argv if not a.startswith("/"))
         m._options = CmdArgs._Options(argv)
 
     @property
@@ -51,16 +24,13 @@ class CmdArgs(Iterable[str]):
     def Options(m) -> _Options: return m._options
 
     @property
-    def Positional(m) -> list[str]: return m._positional
+    def Positional(m) -> Sequence[str]: return m._positional
 
     def __getitem__(m, key: int | slice | tuple[int, Any]) -> Any:
         if isinstance(key, tuple):
             idx, default = key
             val = Try(lambda: m._positional[idx], onErr=lambda _: default)
-
-            if default is not None and not isinstance(val, type(default)):
-                return Try(lambda: type(default)(val), onErr=lambda _: default)
-            return val
+            return m._projectAs(val, default)
 
         return m._positional[key]
 
@@ -70,11 +40,18 @@ class CmdArgs(Iterable[str]):
 
 
     @staticmethod
-    def Parse(s: str, commands: list[str] = None, args: Iterable[str] = None) -> "CmdArgs":
+    def Parse(s: str, commands: list[str] = None, args: Iterable[str] = None) -> CmdArgs:
         tokens = list(CmdArgs._get_fields(CmdArgs._delimit_args(s), '\0'))
         name = tokens[0] if tokens else ""
         cmd_name = unique(c for c in (commands or []) if c.startswith(name)) or name
         return CmdArgs(cmd_name, tokens[1:] + list(args or []))
+
+    # TODO: Move to a projection module and refine
+    @staticmethod
+    def _projectAs(v: Any, def_value: Any) -> Any:
+        if v is None or def_value is None: return v
+        typ= type(def_value)
+        return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
 
     @staticmethod
     def _delimit_args(s: str) -> str:
@@ -99,8 +76,8 @@ class CmdArgs(Iterable[str]):
         return "".join(result)
 
     @staticmethod
-    def _get_fields(s: str, delim: str) -> list[str]:
-        return [f for f in s.split(delim) if f]
+    def _get_fields(s: str, delim: str) -> Sequence[str]:
+        return tuple(f for f in s.split(delim) if f)
 
     def __str__(m) -> str: return " ".join([m._quote(m.Name)] + [m._quote(a) for a in m._positional]) if m.Name else ""
 
@@ -109,3 +86,22 @@ class CmdArgs(Iterable[str]):
         if any(c in arg for c in ' \t\r\n"'):
             return f'"{"".join(f"\\{c}" if c in "\\\"" else c for c in arg)}"'
         return arg
+
+    # Options class -- Provides an immutable view of command-line options
+    class _Options:
+        Option = namedtuple("Option", "name val", defaults=('\0',))
+
+        def get(m, name: str, def_value: Any = None) -> Any:
+            val= first(o.val for o in m._opts if name.startswith(o.name)) or def_value
+            return CmdArgs._projectAs(val, def_value)
+
+        def __init__(m, argv: list[str]) -> None:
+            opts = (m.Option(*(a[1:].split(":", 1))) for a in argv if a.startswith("/"))
+            m._opts = tuple(sorted(opts, key=lambda opt: opt.name, reverse=True))
+
+        def __getitem__(m, key: str | tuple[str, Any]) -> Any:
+            return m.get(*(asType(tuple, key) or (key,)))
+
+        def __contains__(m, name: str) -> bool: return any(name.startswith(k.name) for k in m._opts)
+
+        def __str__(m) -> str: return " ".join((f"/{o.name}{':'*('\0' != o.val)}{o.val}" for o in m._opts))

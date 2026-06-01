@@ -16,7 +16,9 @@ class MainShell(CommandShell):
 
     def clsCmd(m, args: CmdArgs): cout << "\033[H\033[2J"
 
-    def echoCmd(m, args: CmdArgs): cout << ' '.join(args.Positional)
+    def echoCmd(m, args: CmdArgs):
+        if ("show" in args.Options): cout << format_properties(args) << "\n"
+        cout << ' '.join(args.Positional)
 
     def envCmd(m, args: CmdArgs):
         cout << format_as_table(m.EnvVar(k, v) for k, v in os.environ.items())

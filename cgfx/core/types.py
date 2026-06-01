@@ -1,4 +1,6 @@
-from typing import Any
+from typing import Any, TypeVar
 
-def asType(type: type, value: Any) -> Any | None:
+T = TypeVar('T')
+
+def asType(type: type, value: T) -> T | None:
     return value if isinstance(value, type) else None

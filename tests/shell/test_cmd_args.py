@@ -47,7 +47,8 @@ def test_cmd_args_get_option():
     assert ca.Options["s"] == "hello"
     assert ca.Options.get("missing", "default") == "default"
     assert ca.Options["missing", "default"] == "default"
-    assert ca.Options["flag", False]
+    assert ca.Options["flag", False] == True
+    assert isinstance(ca.Options["flag", False], bool)
 
 def test_cmd_args_quoted():
     ca = CmdArgs.Parse('test "quoted arg" /opt:"quoted val"')
@@ -56,10 +57,10 @@ def test_cmd_args_quoted():
 
 def test_cmd_args_slicing():
     ca = CmdArgs.Parse("test a b c d")
-    assert ca[0:2] == ["a", "b"]
-    assert ca[1:] == ["b", "c", "d"]
-    assert ca[:-1] == ["a", "b", "c"]
-    assert ca[::2] == ["a", "c"]
+    assert ca[0:2] == ("a", "b")
+    assert ca[1:] == ("b", "c", "d")
+    assert ca[:-1] == ("a", "b", "c")
+    assert ca[::2] == ("a", "c")
 
 def test_cmd_args_float_defaults():
     ca = CmdArgs.Parse("test 1.5 /f:2.5")

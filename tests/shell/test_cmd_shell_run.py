@@ -19,7 +19,7 @@ def test_run_with_cmd_args():
     err = m.Run(ca)
     assert err is None
     assert m.ran_cmd.Name == "test"
-    assert m.ran_cmd.Positional == ["pos1"]
+    assert m.ran_cmd.Positional == ("pos1",)
     assert m.ran_count == 1
 
 def test_run_with_string_and_args():
@@ -27,7 +27,7 @@ def test_run_with_string_and_args():
     err = m.Run("test", "pos1", "/opt:val")
     assert err is None
     assert m.ran_cmd.Name == "test"
-    assert m.ran_cmd.Positional == ["pos1"]
+    assert m.ran_cmd.Positional == ("pos1",)
     assert m.ran_cmd.Options["opt"] == "val"
     assert m.ran_count == 1
 
