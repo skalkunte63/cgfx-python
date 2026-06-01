@@ -1,27 +1,54 @@
 from typing import Any, Iterable
 from cgfx.strings import ustr
 from cgfx.iterables import unique
+from ..core import Try, errors, asType
 
 class CmdArgs(Iterable[str]):
+    class _Options:
+        def __init__(m, argv: list[str]) -> None:
+            options = {
+                parts[0]: (parts[1] if len(parts) > 1 else "\0")
+                for a in argv if a.startswith("/")
+                for parts in [a[1:].split(":", 1)]
+            }
+            m._options = options
+
+        def __getitem__(m, key: str | tuple[str, Any]) -> Any:
+            return m._get_option(*key) if isinstance(key, tuple) else m._get_option(key)
+
+        def get(m, name: str, def_value: Any = None) -> Any:
+            return m._get_option(name, def_value)
+
+        def __contains__(m, name: str) -> bool:
+            return any(name.startswith(k) for k in m._options)
+
+        def _get_option(m, name: str, def_value: Any = None) -> Any:
+            matches = sorted(
+                ((k, v) for k, v in m._options.items() if name.startswith(k)),
+                key=lambda x: x[0],
+                reverse=True
+            )
+            if not matches: return def_value
+
+            val = matches[0][1]
+            if def_value is not None and not isinstance(val, type(def_value)):
+                return Try(lambda: type(def_value)(val), onErr=lambda _: def_value)
+            return val
+
+
     def __init__(m, name: str, args: list[str]) -> None:
         argv = [a or "" for a in args]
 
         m._name = ustr(name or "")
         m._raw_args = argv
         m._positional = [a for a in argv if not a.startswith("/")]
-
-        options = {
-            parts[0]: (parts[1] if len(parts) > 1 else "\0")
-            for a in argv if a.startswith("/")
-            for parts in [a[1:].split(":", 1)]
-        }
-        m._options = options
+        m._options = CmdArgs._Options(argv)
 
     @property
     def Name(m) -> ustr: return m._name
 
     @property
-    def Options(m) -> dict[str, str]: return m._options
+    def Options(m) -> _Options: return m._options
 
     @property
     def Positional(m) -> list[str]: return m._positional
@@ -29,38 +56,18 @@ class CmdArgs(Iterable[str]):
     def __getitem__(m, key: int | slice | tuple[int, Any]) -> Any:
         if isinstance(key, tuple):
             idx, default = key
-            val = m._positional[idx] if 0 <= idx < len(m._positional) else default
-            if isinstance(default, int) and not isinstance(val, int):
-                try:
-                    return int(val)
-                except (ValueError, TypeError):
-                    return default
+            val = Try(lambda: m._positional[idx], onErr=lambda _: default)
+
+            if default is not None and not isinstance(val, type(default)):
+                return Try(lambda: type(default)(val), onErr=lambda _: default)
             return val
-        return m._positional[key] if 0 <= key < len(m._positional) else ""
+
+        return m._positional[key]
 
     def __iter__(m) -> Iterable[str]: return iter(m._raw_args)
 
     def __len__(m) -> int: return len(m._raw_args)
 
-    def HasOption(m, name: str) -> bool:
-        return any(name.startswith(k) for k in m._options)
-
-    def GetOption(m, name: str, def_value: Any = None) -> Any:
-        matches = sorted(
-            ((k, v) for k, v in m._options.items() if name.startswith(k)),
-            key=lambda x: x[0],
-            reverse=True
-        )
-        if not matches:
-            return def_value
-
-        val = matches[0][1]
-        if isinstance(def_value, int) and not isinstance(val, int):
-            try:
-                return int(val)
-            except (ValueError, TypeError):
-                return def_value
-        return val
 
     @staticmethod
     def Parse(s: str, commands: list[str] = None, args: Iterable[str] = None) -> "CmdArgs":

@@ -10,7 +10,7 @@ class MockShell(CommandShell):
     def testCmd(m, args: CmdArgs):
         m.ran_cmd = args
         m.ran_count += 1
-        if args.HasOption("fail"):
+        if "fail" in args.Options:
             raise ValueError("Intentional Failure")
 
 def test_run_with_cmd_args():
@@ -28,7 +28,7 @@ def test_run_with_string_and_args():
     assert err is None
     assert m.ran_cmd.Name == "test"
     assert m.ran_cmd.Positional == ["pos1"]
-    assert m.ran_cmd.GetOption("opt") == "val"
+    assert m.ran_cmd.Options["opt"] == "val"
     assert m.ran_count == 1
 
 def test_run_with_exception():

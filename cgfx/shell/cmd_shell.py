@@ -62,7 +62,7 @@ class CommandShell:
         or matches the shell name.
         """
         if cmdArgs.Name == shellName:
-            cmdArgs = CmdArgs.Parse(cmdArgs[0], [*m._commands.keys()], [*cmdArgs][1:])
+            cmdArgs = CmdArgs.Parse(cmdArgs[0, ""], [*m._commands.keys()], [*cmdArgs][1:])
 
         prompted = not cmdArgs.Name
         configMode = "dev" # placeholder for Cgfx.sys.ConfigMode
