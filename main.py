@@ -1,56 +1,59 @@
 from collections import namedtuple
 import sys
+import os
+import inspect
 import ctypes
-from cgfx.shell import CmdArgs, CmdEditor, cout, chout, CommandShell
+import atomics
+from cgfx.shell import CmdArgs, cout, chout, CommandShell
 from cgfx.strings import *
-from cgfx.strings import ustr
-from cgfx.iterables import unique
+from concurrent.futures import ThreadPoolExecutor, Future
 
 
+# noinspection PyStatementEffect
 class MainShell(CommandShell):
-    def clsCmd(m, args: CmdArgs):
-        cout << "\033[H\033[2J"
+    EnvVar = namedtuple("EnvVar", "Name Value")
+    Module = namedtuple("Module", "Name Path")
 
-    def echoCmd(m, args: CmdArgs):
-        cout << args
+    def clsCmd(m, args: CmdArgs): cout << "\033[H\033[2J"
 
-    def RunCommand(m, args: CmdArgs | str):
-        ca = CmdArgs.Parse(args or "") if not args or isinstance(args, str) else args
-        if (cmd := m.Commands.get(ca.Name, None)): cmd(ca)
+    def echoCmd(m, args: CmdArgs): cout << ' '.join(args.Positional)
+
+    def envCmd(m, args: CmdArgs):
+        cout << format_as_table(m.EnvVar(k, v) for k, v in os.environ.items())
+
+    def modulesCmd(m, args:CmdArgs):
+        modules_data = [
+            m.Module(ustr(name), getattr(mod, "__file__", "Built-in / Dynamic"))
+            for name, mod in sys.modules.items() if mod is not None
+        ]
+        cout << format_as_table(sorted(modules_data, key=lambda x: x.Name))
+
+    def dumpCmd(m, args: CmdArgs):
+        name= args.Positional[0] if args.Positional else "ustr"
+        cout << format_as_table(inspect.classify_class_attrs(eval(name)))
+
+    def throwCmd(m, args: CmdArgs):
+        raise ValueError("Intentional Failure")
+
+    def atomicsCmd(m, args: CmdArgs):
+        a = atomics.atomic(width=4, atype=atomics.INT)
+        a.store(10)
+        cout << f"Atomic value stored: {a.load()}\n"
+        prev = a.exchange(20)
+        cout << f"Atomic value exchanged: {prev} -> {a.load()}\n"
+        success = a.cmpxchg_strong(20, 30)
+        cout << f"Atomic CAS success: {success}, value: {a.load()}\n"
 
 def output_debug_string(s: str):
     ctypes.windll.kernel32.OutputDebugStringW(s)
 
 def main():
     output_debug_string("main starting")
+    ctypes.windll.kernel32.SetConsoleTitleW("PyShell v0.0.1")
     shell = MainShell()
-    # cout << f"Discovered commands: {', '.join(shell.Commands.keys())}"
-    cout << "Shell v 0.0.1"
-    formatted= format_properties(shell)
-    cout << formatted << "\n"
 
-
-    cmds= [ *shell.GetCommands("main", CmdArgs.Parse("main")) ]
-    cout << f"Count: {len(cmds)}"
-    cout << format_as_table(cmds)
-
-
-
-    # ca= CmdArgs.Parse('', ['test', 'hello', 'world'])
-    # cout << format_properties(ca)
-
-    chout << "\033[1;32mcmd>\033[0m "
-    cmd= CmdEditor().readline()
-    cout << cmd
-    # ca = CmdArgs.Parse(cmd)
-    shell.RunCommand(cmd)
-
-
-    # modules_data = [
-    #     namedtuple("Module", "Name Path")(name, getattr(mod, "__file__", "Built-in / Dynamic"))
-    #     for name, mod in sys.modules.items() if mod is not None
-    # ]
-    # cout << format_as_table(modules_data)
+    # cout << "PyShell v 0.0.1" << ", ".join(shell.Commands.keys()) << "\n"
+    shell.Run(shell.Name, *sys.argv[1:])
     return 0
 
 __exit= main() if __name__ == '__main__' else None
