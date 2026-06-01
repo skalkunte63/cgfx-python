@@ -21,7 +21,7 @@ class CmdArgs(Iterable[str]):
     def Name(m) -> ustr: return m._name
 
     @property
-    def Options(m) -> dict[str, str]:return m._options
+    def Options(m) -> dict[str, str]: return m._options
 
     @property
     def Positional(m) -> list[str]: return m._positional
@@ -38,15 +38,9 @@ class CmdArgs(Iterable[str]):
             return val
         return m._positional[key] if 0 <= key < len(m._positional) else ""
 
-    def __iter__(m) -> Iterable[str]:
-        return iter(m._raw_args)
+    def __iter__(m) -> Iterable[str]: return iter(m._raw_args)
 
-    def __len__(m) -> int:
-        return len(m._raw_args)
-
-    def __lshift__(m, other: Any) -> "CmdArgs":
-        print(other)
-        return m
+    def __len__(m) -> int: return len(m._raw_args)
 
     def HasOption(m, name: str) -> bool:
         return any(name.startswith(k) for k in m._options)
@@ -101,14 +95,10 @@ class CmdArgs(Iterable[str]):
     def _get_fields(s: str, delim: str) -> list[str]:
         return [f for f in s.split(delim) if f]
 
-    def __str__(m) -> str:
-        if not m.Name:
-            return ""
-        args = [m._quote_arg(m.Name)] + [m._quote_arg(a) for a in m._positional]
-        return " ".join(args)
+    def __str__(m) -> str: return " ".join([m._quote(m.Name)] + [m._quote(a) for a in m._positional]) if m.Name else ""
 
     @staticmethod
-    def _quote_arg(arg: str) -> str:
+    def _quote(arg: str) -> str:
         if any(c in arg for c in ' \t\r\n"'):
             return f'"{"".join(f"\\{c}" if c in "\\\"" else c for c in arg)}"'
         return arg
