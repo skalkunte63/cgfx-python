@@ -1,0 +1,16 @@
+from cgfx.iterables import unique, NoMore
+
+def test_unique_single_element():
+    assert unique([1]) == 1
+    assert unique(["test"]) == "test"
+
+def test_unique_multiple_elements():
+    assert unique([1, 2]) is None
+    assert unique([1, 1]) is None # even if values are same, it's not a single element iterable
+    assert unique([1, 2], -1) is -1
+
+def test_unique_empty():
+    assert unique([]) is None
+
+def test_nomore_identity():
+    assert NoMore is not None
