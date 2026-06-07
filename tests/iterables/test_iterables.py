@@ -1,4 +1,4 @@
-from cgfx.iterables import unique, NoMore
+from cgfx.iterables import unique, NoMore, distinct
 
 def test_unique_single_element():
     assert unique([1]) == 1
@@ -14,3 +14,9 @@ def test_unique_empty():
 
 def test_nomore_identity():
     assert NoMore is not None
+
+def test_distinct():
+    assert list(distinct([1, 2, 2, 3, 1, 4])) == [1, 2, 3, 4]
+    assert list(distinct(["a", "b", "a"])) == ["a", "b"]
+    assert list(distinct([])) == []
+    assert list(distinct([1, 1, 1])) == [1]

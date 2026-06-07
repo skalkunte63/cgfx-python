@@ -15,3 +15,11 @@ def first(items: Iterable[T], default: T = None) -> T | None:
     it = iter(items)
     first = next(it, NoMore)
     return first if first is not NoMore else default
+
+def distinct(items: Iterable[T]) -> Iterable[T]:
+    """Yields unique elements from an iterable, preserving the order of their first occurrence."""
+    seen = set()
+    for item in items:
+        if item in seen: continue
+        seen.add(item)
+        yield item
