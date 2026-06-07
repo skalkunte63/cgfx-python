@@ -45,7 +45,7 @@ This document defines the coding standards and idiomatic patterns preferred for 
 *   **Delimiter Joining**: Use `"".join()` or `delimiter.join()` for concatenating sequences of strings.
 
 #### 5. Class Design
-*   **Method Receiver Name**: Use `m` as the name for the first argument of instance methods (the receiver) instead of the traditional `self`.
+*   **Method Receiver Name**: Use the identifier `m` as the name for the first argument of instance methods (the receiver) instead of the traditional `self`.
 *   **Binary Operator Parameters**: For binary operator functions (e.g., `__eq__`, `__lt__`, `__lshift__`), use `that` as the name for the second parameter instead of the traditional `other`.
 *   **Property Decorators**: Use `@property` and `@setter` for attribute encapsulation instead of getter/setter methods.
 *   **Nested Classes**: Use nested classes for internal data structures or constants that are only relevant to the parent class (e.g., `LineEditor.Keys`).
