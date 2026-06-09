@@ -1,9 +1,7 @@
-from typing import Callable, Generic, TypeVar
+from typing import Callable
 import threading
 
-T = TypeVar('T')
-
-class ThreadLocal(Generic[T]):
+class ThreadLocal[T]:
     """
     A container for thread-local values with support for default values.
 

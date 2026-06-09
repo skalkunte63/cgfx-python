@@ -1,10 +1,7 @@
-from typing import Iterable, Any, Callable, TypeVar, List
+from typing import Iterable, Any, Callable, List
 import sys
 import inspect
 from cgfx.iterables import NoMore
-
-
-T = TypeVar('T')
 
 def format_hex_dump(data: bytes) -> str:
     """Formats bytes as a hex dump."""
@@ -42,12 +39,12 @@ def format_properties(obj: Any, delimiter: str = ",", max_width: int = sys.maxsi
     return "\n".join(_expand_tabs(lines, max_width=max_width))
 
 
-def format_as_table(items: Iterable[T], max_width: int = sys.maxsize, array_delimiter: str = ",", include_header: bool = True, indent: int = 0) -> str:
+def format_as_table[T](items: Iterable[T], max_width: int = sys.maxsize, array_delimiter: str = ",", include_header: bool = True, indent: int = 0) -> str:
     tabbed = _to_tabbed_text(items, array_delimiter, include_header)
     expanded = _expand_tabs(tabbed, max_width, include_header, indent)
     return "\n".join(expanded)
 
-def _to_tabbed_text(items: Iterable[T], array_delimiter: str = ",", include_header: bool = True) -> Iterable[str]:
+def _to_tabbed_text[T](items: Iterable[T], array_delimiter: str = ",", include_header: bool = True) -> Iterable[str]:
     it = iter(items)
     if (first := next(it, NoMore)) is NoMore: return
 
@@ -91,7 +88,7 @@ def _expand_tabs(items: Iterable[str], max_width: int = sys.maxsize, header_incl
     for item in queue: yield format_line(item)
     for item in it: yield format_line(item)
 
-def _format_named_values(items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
+def _format_named_values[T](items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
     lines = []
     for item in items:
         val = _to_single_string(valueOf(item), delimiter)

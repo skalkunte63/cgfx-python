@@ -1,8 +1,8 @@
 import unittest
 
-from cgfx.core.lazy import Lazy
+from cgfx.core import Lazy
 from cgfx.core.decorators import lazy
-from cgfx.strings.ustr import ustr
+from cgfx.strings import ustr
 from cgfx.iterables import distinct, first
 from core import asType, errors
 

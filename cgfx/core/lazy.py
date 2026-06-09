@@ -1,5 +1,4 @@
-import threading
-from typing import Callable, Generic, TypeVar, Any, get_args, get_type_hints
+from typing import Callable, Any
 import inspect
 
 from . import errors, types
@@ -8,10 +7,8 @@ from .thread_local import ThreadLocal
 from .core import Try, trace
 from .atomics import AtomicObj
 
-T = TypeVar('T')
-
 # noinspection PyStatementEffect
-class Lazy(Generic[T]):
+class Lazy[T]:
     __orig_class__ = None  # Placeholder for typing metadata
     _cache = {}
 

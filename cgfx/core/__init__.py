@@ -1,5 +1,3 @@
-import types
-
 from .errors import errors
 from .core import Try, trace
 from .types import asType

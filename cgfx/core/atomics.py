@@ -1,10 +1,7 @@
-from typing import Generic, TypeVar
 import atomics
 import ctypes
 
-T = TypeVar('T')
-
-class AtomicObj(Generic[T]):
+class AtomicObj[T]:
     """
     Atomic object wrapper for Python objects.
     Provides atomic operations for changing the referenced object.
