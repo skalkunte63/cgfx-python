@@ -6,6 +6,13 @@ def test_ustr_initialization():
     assert s == "hello"
     assert s == "HELLO"
 
+def test_ustr_empty():
+    s = ustr.Empty
+    assert s == ""
+    assert s is ustr.Empty
+    assert s is not ""
+    assert not s
+
 def test_ustr_equality():
     s1 = ustr("Test")
     s2 = "tEsT"

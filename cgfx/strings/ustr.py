@@ -1,9 +1,19 @@
 import sys
+from cgfx.decorators import lazy
 
-class ustr(str):
+class ustr_meta(type):
+    @lazy
+    @property
+    def Empty(cls) -> ustr: return cls()
+
+class ustr(str, metaclass= ustr_meta):
     """uncased string type -- A string with a case-insensitive object identity"""
+
+    @classmethod
+    def __default_of__(cls): return cls.Empty
+
     def __new__(cls, value='', *args, **kwargs):
-        if isinstance(value, cls): return value
+        if isinstance(value, cls): return value # NOTE: This will call ustr.__init__ on value
         instance = super().__new__(cls, value)
         instance._folded = super(ustr, instance).casefold()
         return instance
