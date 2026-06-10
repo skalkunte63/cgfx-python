@@ -1,6 +1,6 @@
 from typing import Callable, Any
-from . import types
-from .lazy import Lazy
+from ..core import types
+from ..core.lazy import Lazy
 
 class lazy:
     """
@@ -24,8 +24,6 @@ class lazy:
         """
         m._func = func
         m.__name__ = getattr(func, '__name__', 'lazy')
-        # m._isProperty = isinstance(func, property)
-        # m._propType = types.getReturnType(func)
 
     def __get__(m, instance: Any, owner: Any) -> Any:
         """
@@ -48,11 +46,6 @@ class lazy:
         :return: The evaluated property value or a `Lazy` object wrapping the method.
         """
         if instance is None: return m
-
-        # from annotationlib import ForwardRef
-        # if fwd:= asType(ForwardRef, m._propType):
-        #     m._propType= fwd.evaluate()
-        #     trace << (f"[Note] ForwardRef Resolved: {m.__name__} -> {m._propType}")
 
         isProp = isinstance(m._func, property)
         resultType = types.getReturnType(m._func, Any)
@@ -79,6 +72,5 @@ class lazy:
         :param kwargs: Keyword arguments for the first call.
         :return: The result of the function execution.
         """
-        if not hasattr(m, '_lazy'):
-            m._lazy = Lazy(lambda: m._func(*args, **kwargs))
+        if not hasattr(m, '_lazy'): m._lazy = Lazy(m._func)
         return m._lazy()

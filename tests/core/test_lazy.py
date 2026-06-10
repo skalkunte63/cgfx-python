@@ -1,11 +1,9 @@
 import unittest
 
-from cgfx.core import Lazy
-from cgfx.core.decorators import lazy
+from cgfx.core import Lazy, asType, errors
+from cgfx.decorators import lazy
 from cgfx.strings import ustr
 from cgfx.iterables import distinct, first
-from core import asType, errors
-
 
 class TestLazy(unittest.TestCase):
     def test_lazy_initialization(self):
@@ -151,15 +149,15 @@ class TestLazy(unittest.TestCase):
     def test_lazy_decorator_basic(self):
         call_count = 0
         @lazy
-        def my_func():
+        def my_func() -> complex:
             nonlocal call_count
             call_count += 1
-            return "decorated"
+            return 1 + 2j
         
         self.assertEqual(call_count, 0)
-        self.assertEqual(my_func(), "decorated")
+        self.assertEqual(my_func(), 1+2j)
         self.assertEqual(call_count, 1)
-        self.assertEqual(my_func(), "decorated")
+        self.assertEqual(my_func(), 1+2j)
         self.assertEqual(call_count, 1)
 
     def test_lazy_decorator_property(self):
