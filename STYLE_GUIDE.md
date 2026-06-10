@@ -66,7 +66,7 @@ This document defines the coding standards and idiomatic patterns preferred for 
 *   **Standard Types**: Use the `typing` module or built-in collection types (e.g., `list[str]`, `dict[str, Any]`).
 
 #### 9. Layout and Formatting
-*   **Single-Statement Bodies**: For properties, functions, match cases, or conditionals where the body is a single statement, it may be kept on the same line as the colon to improve conciseness.
+*   **Single-Statement Bodies**: For properties, functions, match cases, if & elif statements, or conditionals where the body is a single statement, it may be kept on the same line as the colon to improve conciseness.
     *   **Preferred**: `def Name(m) -> str: return m._name` or `case _: return False`
     *   **Avoid**:
         ```python
