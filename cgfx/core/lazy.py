@@ -5,10 +5,11 @@ from . import errors, types
 from cgfx.iterables import first
 from .thread_local import ThreadLocal
 from .core import Try, trace
-from .atomics import AtomicObj
+from .atomics import Atomic
 
 # noinspection PyStatementEffect
 class Lazy[T]:
+    __slots__ = ("_result", "_defValue", "_tls", "__weakref__")
     __orig_class__ = None  # Placeholder for typing metadata
     _cache = {}
 
@@ -23,23 +24,20 @@ class Lazy[T]:
             if param := first(p for p in sig.parameters.values() if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)):
                 raise TypeError(f"Lazy factory must be a zero-argument callable, but {factory.__name__} requires argument '{param.name}'")
 
-            type_T = Any if not defValue else type(defValue)
-            type_T = types.getReturnType(factory, type_T)
-
-            cls= cls.__class_getitem__(type_T) if type_T is not Any else cls
+            type_T = types.getReturnType(factory, type(defValue))
+            cls= cls[type_T] if type_T else cls
 
         return super().__new__(cls)
 
-    # TODO: defValue can also be a Callable.
-    # TODO: try and omit or deallocate init method from closure after successful evaluation
+    # TODO: defValue can also be a Callable (or possibly a Lazy[T]).
     def __init__(m, factory: Callable[[], T], defValue: T | None = None, onError: Callable[[Exception], Any] | None = None):
         if hasattr(m, '_result'): return
 
         m._defValue = defValue
-        m._result = AtomicObj[tuple[T]]()
-        m._tls = m.EvalContext(factory, onError or errors.Throw)
+        m._result = Atomic[tuple[T]]()
+        m._tls = m._EvalContext(factory, onError or errors.Throw)
 
-        trace << (f"[Note] Instance of {type(m)} (Result Type: {m.ResultType.__name__})")
+        trace << f"[Note] Instance of {type(m)} constructed"
 
     @property
     def ResultType(m) -> type: return m.__orig_class__ or object
@@ -63,7 +61,7 @@ class Lazy[T]:
         if type_T is Any: return cls
 
         name = f"{cls.__name__}[{getattr(type_T, '__name__', str(type_T))}]"
-        new_cls = type(name, (cls,), {"__orig_class__": type_T})
+        new_cls = type(name, (cls,), {"__orig_class__": type_T, "__slots__": ()})
         cls._cache[type_T] = new_cls
 
         trace << (f"[Note] Realized {new_cls.__name__}")
@@ -79,7 +77,9 @@ class Lazy[T]:
         return tuple(list(bound_args.arguments.values())[1:])
 
 
-    class EvalContext(ThreadLocal[bool]):
+    class _EvalContext(ThreadLocal[bool]):
+        __slots__ = ("_onErr", "_factory")
+
         def __init__(m, factory: Callable[[], T], on_error: Callable[[Exception], Any] | None = None):
             super().__init__(lambda: False)
             m._onErr = on_error
@@ -89,7 +89,7 @@ class Lazy[T]:
         def _isRecursive(m) -> bool: return m.value
 
         def _eval(m) -> tuple[T] | None:
-            if m._isRecursive: return None
+            if m._isRecursive: return None # Means no value was successfully computed (as opposed to (None,)
             with m: return (m._factory(),)
 
         def __call__(m) -> tuple[T] | None: return Try(m._eval, onErr=lambda e: (m._onErr(e), None)[1])

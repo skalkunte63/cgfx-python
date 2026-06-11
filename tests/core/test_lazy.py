@@ -46,7 +46,7 @@ class TestLazy(unittest.TestCase):
         self.assertEqual(call_count, 1)
 
     def test_lazy_call(self):
-        lazy_val = Lazy(lambda: 42)
+        lazy_val = Lazy[int](lambda: 42)
         self.assertEqual(lazy_val(), 42)
 
     def test_lazy_invalid_factory(self):

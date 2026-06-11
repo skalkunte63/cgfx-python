@@ -50,7 +50,8 @@ class lazy:
         isProp = isinstance(m._func, property)
         resultType = types.getReturnType(m._func, Any)
         target = getattr(m._func, 'fget', m._func)  # returns fget for a property OR func itself
-        lazyFunc = Lazy[resultType](lambda: target(instance))
+        cls= Lazy
+        lazyFunc = cls[resultType](lambda: target(instance))
 
         res = lazyFunc.value if isProp else lazyFunc
         setattr(instance, m.__name__, res)
