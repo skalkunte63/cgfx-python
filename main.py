@@ -1,12 +1,37 @@
+import typing
 from collections import namedtuple
 import sys
 import os
 import inspect
 import ctypes
 import atomics
+import multiprocessing
+import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
 from cgfx.strings import *
 from concurrent.futures import ThreadPoolExecutor, Future
+
+from cgfx.core import trace, types, generic_subclass
+from cgfx.core.atomics import Atomic
+
+
+class Test[T](metaclass=generic_subclass):
+    class _nested[S]:
+        def __init__(m):
+            pass
+
+        def activate(m) -> T:
+            # noinspection PyUnresolvedReferences
+            return typing.get_args(m.__orig_class__)[0]()
+
+    def __init__(m):
+        pass
+
+    # def __class_getitem__(cls, typeArgs: type): return types.realizeGeneric(cls, typeArgs)
+
+    def make(m) -> T:
+        nested_inst = m._nested[type(m).origin]()
+        return nested_inst.activate()
 
 
 # noinspection PyStatementEffect
@@ -14,10 +39,79 @@ class MainShell(CommandShell):
     EnvVar = namedtuple("EnvVar", "Name Value")
     Module = namedtuple("Module", "Name Path")
 
+    @staticmethod
+    def classify(obj) -> list[inspect.Attribute]:
+        if inspect.isclass(obj): return inspect.classify_class_attrs(obj)
+        
+        if not hasattr(obj, '__dict__'): return []
+        
+        definingClass = type(obj).__name__
+        return [
+            inspect.Attribute(name, 'method' if inspect.isroutine(value) else 'data', definingClass, value)
+            for name, value in obj.__dict__.items()
+        ]
+
+    def gcCmd(self, args: CmdArgs):
+        o= ustr("Sunil")
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        o= Atomic[int](3)
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        o= Atomic[complex](2 + 1j)
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        o= object()
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        o= self.EnvVar("A", "B")
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        o= cgfx.core.Lazy[int](lambda: 22)
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {types.calc_sizeof(o)}"
+
+        cout << f"GIL: {sys._is_gil_enabled()}"
+
+        # import gc
+        # gc.collect()
+
+    def testCmd(self, args: CmdArgs):
+        ttt= Test[complex]()
+        res = ttt.make()
+        cout << f"Make result: {res} (type: {typing.get_args(type(ttt))})"
+
+        ttType= Test[complex]
+        assert isinstance(ttt, Test)
+        # noinspection PyTypeHints
+        assert isinstance(ttt, Test[complex])
+        assert type(ttt) is Test[complex]
+        # noinspection PyTypeHints
+        assert not isinstance(ttt, Test[ustr])
+
+        # from cgfx.core.lazy import Lazy
+        # obj= Lazy(lambda: 22j)
+        # cls= type(obj)
+        # cout << f"Lazy result: {obj.value} (type: {type(obj.value)})"
+        # assert isinstance(obj, Lazy)
+        # # assert cls is Lazy
+        # cout << f"get_origin(cls)= {typing.get_origin(cls)}; args= {typing.get_args(cls)}"
+
+
+    def mpqCmd(self, args: CmdArgs):
+        q= multiprocessing.Queue()
+        f: Future[int]= ThreadPoolExecutor(max_workers=1).submit(q.get)
+        f.add_done_callback(lambda t: cout << f.result())
+        q.put(1)
+        q.put(2)
+        # res= f.result()
+        # cout << res
+
     def clsCmd(m, args: CmdArgs): cout << "\033[H\033[2J"
+
+    def traceCmd(m, args: CmdArgs):
+        cnt= args[0, 10]
+        for i in range(cnt): trace << f"[Warn ] Trace {i}"
 
     def echoCmd(m, args: CmdArgs):
         if ("show" in args.Options): cout << format_properties(args) << "\n"
+        v= ustr.Empty
+        cout << v
         cout << ' '.join(args.Positional)
 
     def envCmd(m, args: CmdArgs):
@@ -32,19 +126,12 @@ class MainShell(CommandShell):
 
     def dumpCmd(m, args: CmdArgs):
         name= args.Positional[0] if args.Positional else "ustr"
-        cout << format_as_table(inspect.classify_class_attrs(eval(name)))
+        # cout << format_as_table(inspect.classify_class_attrs(eval(name)))
+        if name in sys.modules: exec(f"from {name} import *")
+        cout << format_as_table(m.classify(eval(name)))
 
     def throwCmd(m, args: CmdArgs):
         raise ValueError("Intentional Failure")
-
-    def atomicsCmd(m, args: CmdArgs):
-        a = atomics.atomic(width=4, atype=atomics.INT)
-        a.store(10)
-        cout << f"Atomic value stored: {a.load()}\n"
-        prev = a.exchange(20)
-        cout << f"Atomic value exchanged: {prev} -> {a.load()}\n"
-        success = a.cmpxchg_strong(20, 30)
-        cout << f"Atomic CAS success: {success}, value: {a.load()}\n"
 
 def output_debug_string(s: str):
     ctypes.windll.kernel32.OutputDebugStringW(s)
