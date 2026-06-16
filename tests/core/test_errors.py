@@ -1,5 +1,3 @@
-import pytest
-import traceback
 from cgfx.core import errors
 
 def test_errors_format():
