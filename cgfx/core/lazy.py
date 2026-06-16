@@ -1,17 +1,15 @@
-from typing import Callable, Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 import inspect
 
-from . import errors, types
-from cgfx.iterables import first
+from . import errors, types, generic_subclass
+from cgfx.iterables import *
 from .thread_local import ThreadLocal
 from .core import Try, trace
 from .atomics import Atomic
 
-# noinspection PyStatementEffect
-class Lazy[T]:
+class Lazy[T](metaclass=generic_subclass):
     __slots__ = ("_result", "_defValue", "_tls", "__weakref__")
-    __orig_class__ = None  # Placeholder for typing metadata
-    _cache = {}
 
     def __new__(cls, *args, **kwargs):
         if cls is Lazy:
@@ -25,7 +23,7 @@ class Lazy[T]:
                 raise TypeError(f"Lazy factory must be a zero-argument callable, but {factory.__name__} requires argument '{param.name}'")
 
             type_T = types.getReturnType(factory, type(defValue))
-            cls= cls[type_T] if type_T else cls
+            cls = cls[type_T] if type_T else cls
 
         return super().__new__(cls)
 
@@ -35,7 +33,7 @@ class Lazy[T]:
 
         m._defValue = defValue
         m._result = Atomic[tuple[T]]()
-        m._tls = m._EvalContext(factory, onError or errors.Throw)
+        m._tls = m._ContextFactory(factory, onError or errors.Throw)
 
         trace << f"[Note] Instance of {type(m)} constructed"
 
@@ -46,27 +44,14 @@ class Lazy[T]:
     def value(m) -> T: return m()
 
     def _load(m) -> tuple[T]:
-        if not (tmp:= m._tls()): return (m._defValue,)
-        final_result = m._result.change(None, tmp) or tmp
-        if final_result is tmp: m._tls = lambda: final_result
-        return final_result
+        if not (tmp := m._tls()): return (m._defValue,)
+        if final_result := m._result.change(None, tmp): return final_result
+        m._tls = lambda: tmp
+        return tmp
 
     def __call__(m) -> T: return (m._result.value or m._load())[0]
-    def __repr__(m) -> str: return f"Lazy({m._result})"
-
-    @classmethod
-    def __class_getitem__(cls, type_T: type):
-        # Capture the actual argument type T and return a specialized version of the class
-        if type_T in cls._cache: return cls._cache[type_T]
-        if type_T is Any: return cls
-
-        name = f"{cls.__name__}[{getattr(type_T, '__name__', str(type_T))}]"
-        new_cls = type(name, (cls,), {"__orig_class__": type_T, "__slots__": ()})
-        cls._cache[type_T] = new_cls
-
-        trace << (f"[Note] Realized {new_cls.__name__}")
-
-        return new_cls
+    def __repr__(m) -> str: return f"Lazy({m._result.value[0] if m._result else None})"
+    def __str__(m) -> str: return str(m._result.value[0] if m._result else None)
 
     @classmethod
     def _bindCtorArgs(cls, *args, **kwargs) -> tuple[Callable[[], T] | None, T | None, Callable[[Exception], Any] | None]:
@@ -77,10 +62,10 @@ class Lazy[T]:
         return tuple(list(bound_args.arguments.values())[1:])
 
 
-    class _EvalContext(ThreadLocal[bool]):
+    class _ContextFactory(ThreadLocal[bool], Callable[[], tuple[T] | None]):
         __slots__ = ("_onErr", "_factory")
 
-        def __init__(m, factory: Callable[[], T], on_error: Callable[[Exception], Any] | None = None):
+        def __init__(m, factory: Callable[[], T|None], on_error: Callable[[Exception], Any] | None = None):
             super().__init__(lambda: False)
             m._onErr = on_error
             m._factory = factory
@@ -89,7 +74,7 @@ class Lazy[T]:
         def _isRecursive(m) -> bool: return m.value
 
         def _eval(m) -> tuple[T] | None:
-            if m._isRecursive: return None # Means no value was successfully computed (as opposed to (None,)
+            if m._isRecursive: return None # Means no value was successfully computed (as opposed to (None,))
             with m: return (m._factory(),)
 
         def __call__(m) -> tuple[T] | None: return Try(m._eval, onErr=lambda e: (m._onErr(e), None)[1])

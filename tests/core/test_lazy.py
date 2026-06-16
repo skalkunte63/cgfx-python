@@ -1,4 +1,5 @@
 import unittest
+import sys
 
 from cgfx.core import Lazy, asType, errors
 from cgfx.decorators import lazy
@@ -15,7 +16,8 @@ class TestLazy(unittest.TestCase):
         
         lazy_ustr = Lazy(factory)
         self.assertTrue(isinstance(lazy_ustr, Lazy))
-        self.assertTrue(type(lazy_ustr) is Lazy[ustr])
+        self.assertTrue(issubclass(type(lazy_ustr), Lazy))
+        self.assertTrue(type(lazy_ustr) is Lazy[ustr], f"type(lazy_ustr) is {type(lazy_ustr)} and not {Lazy[ustr]}")
         self.assertTrue(type(lazy_ustr) is not Lazy[str])
         self.assertIs(asType(Lazy[ustr], lazy_ustr), lazy_ustr)
         self.assertIs(asType(Lazy, lazy_ustr), lazy_ustr)
@@ -28,6 +30,8 @@ class TestLazy(unittest.TestCase):
 
         other_lazy_ustr = Lazy(lazy_ustr)
         self.assertIs(other_lazy_ustr, lazy_ustr)
+
+        with self.assertRaises(TypeError) as cm: cls= Lazy[ustr, complex](lambda: "x")
 
 
     def test_lazy_basic(self):
@@ -75,7 +79,7 @@ class TestLazy(unittest.TestCase):
         lazy_val = Lazy[int](lambda: 10)
         self.assertEqual(repr(lazy_val), "Lazy(None)")
         _ = lazy_val.value
-        self.assertEqual(repr(lazy_val), "Lazy((10,))")
+        self.assertEqual(repr(lazy_val), "Lazy(10)")
 
     def test_lazy_exception_bubbling(self):
         def factory() -> str:
@@ -167,7 +171,7 @@ class TestLazy(unittest.TestCase):
             
             @lazy
             @property
-            def my_prop(self):
+            def my_prop(self) -> str:
                 self.call_count += 1
                 return "prop_val"
         
