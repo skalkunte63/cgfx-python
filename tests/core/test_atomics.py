@@ -21,13 +21,13 @@ def test_atomic_obj_value_property():
     
     # Test changing value directly via addr (it's a ctypes.Structure now)
     new_val = 20
-    a.addr = id(new_val)
+    a._addr = id(new_val)
     # We also need to update a._obj to keep strong reference
     a._obj = new_val
     assert a.value == 20
 
 def test_atomic_obj_swap():
-    a = Atomic("initial")
+    a = Atomic[str]("initial")
     old = a.swap("new")
     assert old == "initial"
     assert a.value == "new"
@@ -48,8 +48,8 @@ def test_atomic_obj_change_failure():
 
 def test_atomic_obj_dunder_methods():
     a = Atomic("test")
-    assert str(a) == "test"
-    assert repr(a) == "test"
+    assert str(a) == str("test")
+    assert repr(a) == repr("test")
     assert bool(a) is True
     
     b = Atomic("")
