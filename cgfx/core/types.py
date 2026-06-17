@@ -3,7 +3,7 @@ from typing import Callable, Any, get_type_hints
 import annotationlib
 import sys
 
-from cgfx.iterables import unique, distinct
+from cgfx.iterables import unique, distinct, flatmap
 from .core import Try, trace
 
 def asType[T](t: type, value: T) -> T | None:
@@ -29,10 +29,10 @@ def getReturnType(func: Callable[..., Any], default: type|None = None) -> type |
         or Try(lambda: getattr(target, '__annotations__', {}).get('return')) \
         or (default if default is not type(None) else None)
 
-def ProjectAs[T](v: Any, def_value: T | None) -> T | None:
-    if v is None or def_value is None: return v
-    typ= type(def_value)
-    return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
+# def ProjectAs[T](v: Any, def_value: T | None) -> T | None:
+#     if v is None or def_value is None: return v
+#     typ= type(def_value)
+#     return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
 
 def default_of[T](t: type[T]) -> T:
     if t in (int, str, bool, float, list, dict, set, tuple): return t()
@@ -53,7 +53,7 @@ def calc_sizeof(obj: Any, dump: Callable[[str], None] = None) -> int:
 
     def size(o, nm: str = "", pad: int=0):
         obj_id = id(o)
-        if obj_id in seen_ids: return fmtSize(0, nm, o, pad)
+        if obj_id in seen_ids or o is None: return fmtSize(0, nm, o, pad)
         seen_ids.add(obj_id)
         
         sz = sys.getsizeof(o)
@@ -63,7 +63,10 @@ def calc_sizeof(obj: Any, dump: Callable[[str], None] = None) -> int:
             case dict(): sz += sum(size(k, pad=pad + 1) + size(v, k, pad + 1) for k, v in o.items())
             case Iterable(): sz += sum(size(i) for i in o)
 
-        if hasattr(o, '__slots__'): sz += sum(size(getattr(o, slot), nm + "." + slot, pad+1) for slot in o.__slots__)
+        slots= getattr(o, '__slots__', ())
+        if (not slots) and (orig := getattr(type(o), '__origin__', None)): slots= getattr(orig, '__slots__', ())
+        if slots: sz += sum(size(getattr(o, slot), nm + "." + slot, pad+1) for slot in slots)
+
         if hasattr(o, '__dict__'): sz += size(o.__dict__, nm + ".__dict__", pad+1)
         
         return fmtSize(sz, nm, o, pad)
@@ -88,17 +91,16 @@ def realizeGeneric(cls, args: type):
 
     if (res := type_cache.get(typeKey, None)) is not None: return res
 
-    typeParams= getattr(cls, '__type_params__', ())
-    typeParams= asType(tuple, typeParams) or (typeParams,)
+    typeParams= tuple(flatmap(getattr(cls, '__type_params__', ())))
     typeParamNames= ",".join(map(lambda p: p.__name__, typeParams))
 
-    argTypes= asType(tuple, args) or (args,)
+    argTypes= tuple(flatmap(args))
     argTypeNames= ",".join(map(nameOf, argTypes))
     if (len(argTypes) != len(typeParams)): raise TypeError(f"{cls.__name__}[{typeParamNames}] must have exactly {len(typeParams)} type arguments")
     if not argTypes or unique(distinct(argTypes)) is Any: return cls
 
     name= f"{cls.__name__}[{argTypeNames}]"
-    new_cls = type(name, (cls,), {"__module__": cls.__module__, "__orig_class__": args, "__args__": args, "__origin__": cls})
+    new_cls = type(name, (cls,), {"__slots__": (), "__module__": cls.__module__, "__orig_class__": args, "__args__": args, "__origin__": cls})
     type_cache[typeKey] = new_cls
 
     trace << f"[Info ] Realized {cls.__name__}[{typeParamNames}] -> {new_cls.__name__} (argTypes: {argTypeNames})"

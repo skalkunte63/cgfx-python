@@ -1,15 +1,16 @@
 import atomics
 import ctypes
+from ctypes import Structure
 from .types import realizeGeneric
 
 
-# TODO: Optimize when T is an integral type
-# TODO: Realize subtypes to carry generic metadata similar to Lazy[T}
-# TODO: Check for default Generic type info
-class Atomic[T](ctypes.Structure):
+# TODO: Optimize when T is an integral type?
+class Atomic[T](Structure):
     """
     Atomic object wrapper for Python objects.
     Provides atomic operations for changing the referenced object.
+    To minimize memory use, this is also a callable object returning the current value.
+    This precludes the need to create a method object or a (lambda: atomic.value)
     """
     __slots__ = ("_obj",)
     _fields_ = [("_addr", ctypes.c_uint64)]
@@ -20,8 +21,7 @@ class Atomic[T](ctypes.Structure):
         m._obj = value # Strong reference to object
 
     @property
-    def value(m) -> T | None:
-        return ctypes.cast(m._addr, ctypes.py_object).value if m._addr else None
+    def value(m) -> T | None: return m()
 
     def swap(m, toVal: T | None) -> T | None:
         with atomics.atomicview(m, atomics.UINT) as view:
@@ -40,3 +40,6 @@ class Atomic[T](ctypes.Structure):
     def __str__(m) -> str: return str(m.value)
     def __repr__(m) -> str: return repr(m.value)
     def __bool__(m): return bool(m.value)
+    def __call__(m) -> T:
+        with atomics.atomicview(m, atomics.UINT) as view:
+            return ctypes.cast(view.load(), ctypes.py_object).value

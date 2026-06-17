@@ -9,7 +9,7 @@ from .core import Try, trace
 from .atomics import Atomic
 
 class Lazy[T](metaclass=generic_subclass):
-    __slots__ = ("_result", "_defValue", "_tls", "__weakref__")
+    __slots__ = ("_result", "_defValue", "_tls")
 
     def __new__(cls, *args, **kwargs):
         if cls is Lazy:
@@ -46,7 +46,7 @@ class Lazy[T](metaclass=generic_subclass):
     def _load(m) -> tuple[T]:
         if not (tmp := m._tls()): return (m._defValue,)
         if final_result := m._result.change(None, tmp): return final_result
-        m._tls = lambda: tmp
+        m._tls = m._result
         return tmp
 
     def __call__(m) -> T: return (m._result.value or m._load())[0]
@@ -60,7 +60,6 @@ class Lazy[T](metaclass=generic_subclass):
         bound_args = sig.bind_partial(None, *args, **kwargs)
         bound_args.apply_defaults()
         return tuple(list(bound_args.arguments.values())[1:])
-
 
     class _ContextFactory(ThreadLocal[bool], Callable[[], tuple[T] | None]):
         __slots__ = ("_onErr", "_factory")

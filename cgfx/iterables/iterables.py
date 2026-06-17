@@ -21,3 +21,11 @@ def distinct[T](items: Iterable[T]) -> Iterable[T]:
         if item in seen: continue
         seen.add(item)
         yield item
+
+def flatmap[T](*args: T | Iterable[T]) -> Iterable[T]:
+    """Generates a sequence of T from a variable number of positional arguments of type T or Iterable[T]."""
+    for arg in args:
+        match arg:
+            case str() | bytes(): yield arg
+            case _ if isinstance(arg, Iterable): yield from arg
+            case _: yield arg

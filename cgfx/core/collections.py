@@ -1,7 +1,10 @@
 from typing import Callable, Iterator
 import threading
 
-class ConcurrentDict[K, V]:
+from ..core import generic_subclass
+
+
+class ConcurrentDict[K, V](metaclass=generic_subclass):
     """
     A thread-safe dictionary implementation similar to .NET's ConcurrentDictionary.
     It provides atomic operations for adding, updating, and retrieving items.
