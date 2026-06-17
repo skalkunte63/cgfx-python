@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 
 from cgfx.core import trace, types, generic_subclass
 from cgfx.core.atomics import Atomic
+from cgfx.iterables import flatmap
 
 
 class Test[T](metaclass=generic_subclass):
@@ -63,10 +64,17 @@ class MainShell(CommandShell):
         o= self.EnvVar("A", "B")
         cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
         o= cgfx.core.Lazy[int](lambda: 22)
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)} -> {o.value}"
-        cout << f"Size of {type(o)} after is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {types.calc_sizeof(o, trace.write)}"
+        o= cgfx.core.Lazy(lambda: 22.5+2j, 0+0j)
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {types.calc_sizeof(o, trace.write)}"
 
-        cout << f"GIL: {sys._is_gil_enabled()}"
+        o= cgfx.core.collections.ConcurrentDict[str, int]()
+        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+
+        cout << (*flatmap(35),)
+        cout << (*flatmap((str,ustr)),)
 
         # import gc
         # gc.collect()
@@ -130,18 +138,35 @@ class MainShell(CommandShell):
         if name in sys.modules: exec(f"from {name} import *")
         cout << format_as_table(m.classify(eval(name)))
 
+    def attributesCmd(m, args: CmdArgs):
+        name= args.Positional[0] if args.Positional else "ustr"
+        if name in sys.modules: exec(f"from {name} import *")
+        obj= eval(name)
+        cout << "\n".join(dir(eval(name)))
+        # cout << format_as_table(m.classify_attrs(eval(name)))
+
     def throwCmd(m, args: CmdArgs):
         raise ValueError("Intentional Failure")
 
-def output_debug_string(s: str):
-    ctypes.windll.kernel32.OutputDebugStringW(s)
+import sys
+import ctypes
+
+def enable_ansi_escape_sequences():
+    """Enables Virtual Terminal Processing in the Windows Console."""
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        # ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+        # STD_OUTPUT_HANDLE = -11
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
 
 def main():
-    output_debug_string("main starting")
-    ctypes.windll.kernel32.SetConsoleTitleW("PyShell v0.0.1")
+    enable_ansi_escape_sequences()
+    gil = "" if sys._is_gil_enabled() else " (free-threaded)"
+    ctypes.windll.kernel32.SetConsoleTitleW(f"PyShell v0.0.1 - {sys.platform}{gil}")
     shell = MainShell()
-
-    # cout << "PyShell v 0.0.1" << ", ".join(shell.Commands.keys()) << "\n"
     shell.Run(shell.Name, *sys.argv[1:])
     return 0
 
