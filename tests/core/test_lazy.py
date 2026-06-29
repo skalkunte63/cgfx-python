@@ -2,7 +2,7 @@ import unittest
 import sys
 
 from cgfx.core import Lazy, asType, errors
-from cgfx.decorators import lazy
+from cgfx.decorators import lazyinit
 from cgfx.strings import ustr
 from cgfx.iterables import distinct, first
 
@@ -152,7 +152,7 @@ class TestLazy(unittest.TestCase):
 
     def test_lazy_decorator_basic(self):
         call_count = 0
-        @lazy
+        @lazyinit
         def my_func() -> complex:
             nonlocal call_count
             call_count += 1
@@ -169,7 +169,7 @@ class TestLazy(unittest.TestCase):
             def __init__(self):
                 self.call_count = 0
             
-            @lazy
+            @lazyinit
             @property
             def my_prop(self) -> str:
                 self.call_count += 1

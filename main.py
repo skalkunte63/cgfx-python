@@ -105,7 +105,7 @@ class MainShell(CommandShell):
         # noinspection PyTypeHints
         assert not isinstance(ttt, Test[ustr])
 
-        # from cgfx.core.lazy import Lazy
+        # from cgfx.core.lazyinit import Lazy
         # obj= Lazy(lambda: 22j)
         # cls= type(obj)
         # cout << f"Lazy result: {obj.value} (type: {type(obj.value)})"

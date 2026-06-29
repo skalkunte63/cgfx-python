@@ -2,28 +2,28 @@ from typing import Callable, Any
 from ..core import types
 from ..core.lazy import Lazy
 
-class lazy:
+class lazyinit:
     """
-    A decorator class that transforms a function, method, or property into a lazy-evaluated component.
+    A decorator class that transforms a function, method, or property into a lazyinit-evaluated component.
     
     When applied as a decorator, it delays the execution of the underlying function until its value 
     is actually accessed. The result is typically cached for subsequent accesses.
 
-    In this class and its methods, the parameter `m` refers to the instance of the `lazy` 
+    In this class and its methods, the parameter `m` refers to the instance of the `lazyinit`
     decorator itself (equivalent to `self`).
     """
 
     def __init__(m, func: Callable[..., Any]):
         """
-        Initializes the lazy decorator.
+        Initializes the lazyinit decorator.
 
-        This method is called exactly once when the `@lazy` decorator is applied to a function, 
+        This method is called exactly once when the `@lazyinit` decorator is applied to a function,
         method, or property definition (typically during module import or class definition).
 
-        :param func: The function, method, or property to be made lazy.
+        :param func: The function, method, or property to be made lazyinit.
         """
         m._func = func
-        m.__name__ = getattr(func, '__name__', 'lazy')
+        m.__name__ = getattr(func, '__name__', 'lazyinit')
 
     def __get__(m, instance: Any, owner: Any) -> Any:
         """
@@ -58,7 +58,7 @@ class lazy:
 
     def __call__(m, *args, **kwargs) -> Any:
         """
-        Invoked when the `lazy` instance itself is called. 
+        Invoked when the `lazyinit` instance itself is called.
         
         This happens when the decorator is applied to a regular function (not a class member) 
         and that function is called.

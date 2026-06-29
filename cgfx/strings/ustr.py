@@ -1,8 +1,8 @@
 import sys
-from cgfx.decorators import lazy
+from cgfx.decorators import lazyinit
 
 class ustr_meta(type):
-    @lazy
+    @lazyinit
     @property
     def Empty(cls) -> ustr: return cls()
 

@@ -1,1 +1,1 @@
-from .lazy import lazy
+from .lazy import lazyinit
