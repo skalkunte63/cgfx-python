@@ -1,20 +1,25 @@
 import typing
-from collections import namedtuple
 import sys
 import os
-import inspect
-import ctypes
-import atomics
 import multiprocessing
+import ctypes
+from typing import Any, TypeVar, Iterable, reveal_type
+from collections import namedtuple
+from inspect import classify_class_attrs, Attribute, ismethod, isroutine, isfunction, isclass
+
 import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
 from cgfx.strings import *
 from concurrent.futures import ThreadPoolExecutor, Future
 
-from cgfx.core import trace, types, generic_subclass
+from cgfx.core import trace, types, generic_subclass, Try, getMyCaller
 from cgfx.core.atomics import Atomic
 from cgfx.iterables import flatmap
+from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues
 
+Attr = namedtuple("_Attr", "Name Type Value")
+
+# T= TypeVar("T")
 
 class Test[T](metaclass=generic_subclass):
     class _nested[S]:
@@ -26,11 +31,15 @@ class Test[T](metaclass=generic_subclass):
             return typing.get_args(m.__orig_class__)[0]()
 
     def __init__(m):
+        trace << f"Test.__init__ {T.evaluate_bound}"
         pass
 
     # def __class_getitem__(cls, typeArgs: type): return types.realizeGeneric(cls, typeArgs)
 
     def make(m) -> T:
+        bounds= tuple(rrr.evaluate_bound for rrr in tuple(flatmap(type(m).__type_params__)))
+
+        trace << f"type(m).__type_params__ {bounds}"
         nested_inst = m._nested[type(m).origin]()
         return nested_inst.activate()
 
@@ -41,43 +50,47 @@ class MainShell(CommandShell):
     Module = namedtuple("Module", "Name Path")
 
     @staticmethod
-    def classify(obj) -> list[inspect.Attribute]:
-        if inspect.isclass(obj): return inspect.classify_class_attrs(obj)
+    def classify(obj) -> list[Attribute]:
+        if isclass(obj): return classify_class_attrs(obj)
         
         if not hasattr(obj, '__dict__'): return []
         
         definingClass = type(obj).__name__
         return [
-            inspect.Attribute(name, 'method' if inspect.isroutine(value) else 'data', definingClass, value)
+            Attribute(name, 'method' if isroutine(value) else 'data', definingClass, value)
             for name, value in obj.__dict__.items()
         ]
 
     def gcCmd(self, args: CmdArgs):
         o= ustr("Sunil")
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
         o= Atomic[int](3)
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
         o= Atomic[complex](2 + 1j)
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
         o= object()
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        o= 35
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)} (sys: {sys.getsizeof(o)})"
         o= self.EnvVar("A", "B")
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
         o= cgfx.core.Lazy[int](lambda: 22)
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o, trace.write)} -> {o.value}"
-        cout << f"Size of {type(o)} after is {types.calc_sizeof(o, trace.write)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {types.calcSizeof(o, trace.write)}"
+
         o= cgfx.core.Lazy(lambda: 22.5+2j, 0+0j)
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o, trace.write)} -> {o.value}"
-        cout << f"Size of {type(o)} after is {types.calc_sizeof(o, trace.write)}"
+        cout << f"Size of {type(o)} is {types.calcSizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {types.calcSizeof(o, trace.write)}"
 
         o= cgfx.core.collections.ConcurrentDict[str, int]()
-        cout << f"Size of {type(o)} is {types.calc_sizeof(o)}"
-
-        cout << (*flatmap(35),)
-        cout << (*flatmap((str,ustr)),)
+        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
 
         # import gc
         # gc.collect()
+
+    def genericsCmd(self, args: CmdArgs):
+        from cgfx.core.types import type_cache
+        cout << format_as_table(type_cache)
 
     def testCmd(self, args: CmdArgs):
         ttt= Test[complex]()
@@ -141,12 +154,31 @@ class MainShell(CommandShell):
     def attributesCmd(m, args: CmdArgs):
         name= args.Positional[0] if args.Positional else "ustr"
         if name in sys.modules: exec(f"from {name} import *")
+
         obj= eval(name)
-        cout << "\n".join(dir(eval(name)))
-        # cout << format_as_table(m.classify_attrs(eval(name)))
+
+        vals= asType(dict, obj) or types.getMemberValues(obj, all= "all" in args.Options)
+        cout << format_as_table(Attr(k, type(v).__name__, v) for k, v in vals.items())
+        cout << f"Meta: {getMetaclass(obj)}; Bases: {getBases(obj)}; Interfaces: {getInterfaces(obj)}"
 
     def throwCmd(m, args: CmdArgs):
         raise ValueError("Intentional Failure")
+
+    def callerCmd(m, args: CmdArgs):
+        def local_caller():
+            return getMyCaller()
+        
+        caller = m.test_caller()
+        cout << f"Caller of test_caller: {to_single_string(caller)}\n"
+        
+        caller = local_caller()
+        cout << f"Caller of local_caller: {to_single_string(caller)}\n"
+
+        #TODO: Use case where getMyCaller uses referrents (and does not work, should find core.Try)
+        cout << f"I was called by\n{format_as_table(getMemberValues(getMyCaller(), all= True))}"
+
+    def test_caller(m):
+        return getMyCaller()
 
 import sys
 import ctypes

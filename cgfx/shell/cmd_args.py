@@ -4,11 +4,9 @@ from cgfx.strings import ustr
 from cgfx.iterables import unique, first
 from ..core import Try, errors, asType
 
-def output_debug_string(s: str):
-    import ctypes
-    ctypes.windll.kernel32.OutputDebugStringW(s)
-
 class CmdArgs(Iterable[str]):
+    __slots__ = ("_name", "_raw_args", "_positional", "_options", "__weakref__")
+
     def __init__(m, name: str, args: list[str]) -> None:
         argv = [a or "" for a in args]
 

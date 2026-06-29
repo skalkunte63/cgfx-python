@@ -1,7 +1,10 @@
+from collections import namedtuple
 from typing import Iterable, Any, Callable, List
 import sys
 import inspect
 from cgfx.iterables import NoMore
+from ..core import types
+
 
 def format_hex_dump(data: bytes) -> str:
     """Formats bytes as a hex dump."""
@@ -33,9 +36,8 @@ def format_hex_dump(data: bytes) -> str:
 def format_properties(obj: Any, delimiter: str = ",", max_width: int = sys.maxsize) -> str:
     if obj is None: return "~"
 
-    # props = [name for name in dir(obj) if not name.startswith('_')]
-    props = [n for n in dir(obj) if not n.startswith('_') and not callable(getattr(obj, n, None))]
-    lines = [ f"{name}\t{_to_single_string(getattr(obj, name, None), delimiter)}" for name in props ]
+    props = types.getMemberValues(obj, withProps=True)
+    lines = [ f"{name}\t{_to_single_string(val, delimiter)}" for name, val in props.items() ]
     return "\n".join(_expand_tabs(lines, max_width=max_width))
 
 
@@ -44,7 +46,13 @@ def format_as_table[T](items: Iterable[T], max_width: int = sys.maxsize, array_d
     expanded = _expand_tabs(tabbed, max_width, include_header, indent)
     return "\n".join(expanded)
 
+
+
 def _to_tabbed_text[T](items: Iterable[T], array_delimiter: str = ",", include_header: bool = True) -> Iterable[str]:
+    KV = namedtuple("_KV", "Key Value")
+
+    if (isinstance(items, dict)): items = (KV(k, v) for k,v in items.items())
+
     it = iter(items)
     if (first := next(it, NoMore)) is NoMore: return
 
@@ -107,7 +115,7 @@ def _trim_with_ellipses(s: str, max_len: int) -> str:
     if max_len < 6: return s[:max_len]
     return s[:max_len - 3] + "..."
 
-def _to_single_string(prop_val: Any, delimiter: str) -> str:
+def _to_single_string(prop_val: Any, delimiter: str= ",") -> str:
     if prop_val is None: return "~"
 
     if inspect.isclass(prop_val): return getattr(prop_val, "__name__", str(prop_val))
@@ -119,6 +127,6 @@ def _to_single_string(prop_val: Any, delimiter: str) -> str:
             return f"def {name}{sig}: ..."
         except (ValueError, TypeError): return str(prop_val)
 
-    if isinstance(prop_val, (list, tuple, set, range)): return delimiter.join(map(str, prop_val))
+    if isinstance(prop_val, (list, tuple, set, range)): return delimiter.join(map(_to_single_string, prop_val))
 
     return str(prop_val)

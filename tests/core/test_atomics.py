@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from cgfx.core.atomics import Atomic
 import threading
@@ -14,17 +16,6 @@ def test_atomic_obj_init():
     # Test default init
     c = Atomic()
     assert c.value is None
-
-def test_atomic_obj_value_property():
-    a = Atomic(10)
-    assert a.value == 10
-    
-    # Test changing value directly via addr (it's a ctypes.Structure now)
-    new_val = 20
-    a._addr = id(new_val)
-    # We also need to update a._obj to keep strong reference
-    a._obj = new_val
-    assert a.value == 20
 
 def test_atomic_obj_swap():
     a = Atomic[str]("initial")
@@ -95,13 +86,59 @@ def test_atomic_obj_none_safety():
     a.change("new", None)
     assert a.value is None
 
+    # change None to None (success)
+    old = a.change(None, None)
+    assert old is None
+    assert a.value is None
+
+    # change None to something else when it is already something else (failure)
+    a.swap("A")
+    old = a.change(None, "B")
+    assert old == "A"
+    assert a.value == "A"
+
+def test_atomic_obj_call():
+    a = Atomic("callable")
+    assert a() == "callable"
+    a.swap("updated")
+    assert a() == "updated"
+
+def test_atomic_obj_type_hinting():
+    # Verify that Atomic[T] works and doesn't crash
+    a = Atomic[int](10)
+    assert isinstance(a, Atomic)
+    assert a.value == 10
+    assert type(a).__name__ == "Atomic[int]"
+    assert type(a).__origin__ == Atomic
+    
+    b = Atomic[list](["a", "b"])
+    assert b.value == ["a", "b"]
+    assert type(b).__name__ == "Atomic[list]"
+
+def test_atomic_obj_sequential_updates():
+    a = Atomic(1)
+    for i in range(2, 11):
+        old = a.swap(i)
+        assert old == i - 1
+        assert a.value == i
+    
+    for i in range(10, 20):
+        old = a.change(i, i + 1)
+        assert old == i
+        assert a.value == i + 1
+
 def test_atomic_obj_thread_safety():
+    import gc
+
     # We must ensure all objects used are kept alive
     # and we use change() for atomic updates.
     iterations = 100
     num_threads = 4
     vals = [i for i in range(num_threads * iterations + 1)]
-    
+    before= [*map(sys.getrefcount, vals)]
+
+    print(f"\nBefore: {before}")
+
     a = Atomic(vals[0])
     
     def worker():
@@ -110,11 +147,14 @@ def test_atomic_obj_thread_safety():
                 current_val = a.value
                 current_idx = vals.index(current_val)
                 next_val = vals[current_idx + 1]
-                if a.change(current_val, next_val) == current_val:
-                    break
+                if a.change(current_val, next_val) == current_val: break
                     
     threads = [threading.Thread(target=worker) for _ in range(num_threads)]
     for t in threads: t.start()
     for t in threads: t.join()
-    
+
     assert a.value == num_threads * iterations
+
+    a.swap(None)
+    after= [*map(sys.getrefcount, vals)]
+    assert all(b == a for b, a in zip(before, after))

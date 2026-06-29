@@ -1,7 +1,11 @@
-from typing import Callable
 import threading
+from typing import Callable
 
-class ThreadLocal[T]:
+from . import generic_subclass
+from .types import default_of
+
+
+class ThreadLocal[T](metaclass=generic_subclass):
     """
     A container for thread-local values with support for default values.
 
@@ -10,7 +14,6 @@ class ThreadLocal[T]:
 
     :param T: The type of the value stored in the thread-local storage.
     """
-
     def __init__(m, default: Callable[[], T | None] = None):
         """
         Initializes the ThreadLocal instance.
@@ -20,7 +23,7 @@ class ThreadLocal[T]:
                         callable returning None.
         """
         # TODO: the default factory should ideally return default(T), a 'zero' value for the type T
-        m._default: Callable[[], T] = default or (lambda: None)
+        m._default: Callable[[], T] = default or (lambda: default_of(type(m).typeOf(T)))
         m._local = threading.local()
 
     @property

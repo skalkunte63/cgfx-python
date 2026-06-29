@@ -34,3 +34,6 @@ class errors:
 
         stack = (f"   at {f.name} in {f.filename}:line {f.lineno}" for f in frames)
         return "\n".join([header, *stack])
+
+
+

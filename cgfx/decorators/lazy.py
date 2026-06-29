@@ -41,8 +41,8 @@ class lazy:
             - Subsequent accesses: Return the cached `Lazy` object.
             - Note: The wrapped method is expected to take only `self` (no additional arguments).
 
-        :param instance: The instance through which the attribute was accessed.
-        :param owner: The class that owns the attribute.
+        :param instance: The instance through which the attribute was accessed. (e.g, class ustr)
+        :param owner: The class that owns the attribute. (e.g., metaclass ustr_meta)
         :return: The evaluated property value or a `Lazy` object wrapping the method.
         """
         if instance is None: return m
@@ -50,8 +50,7 @@ class lazy:
         isProp = isinstance(m._func, property)
         resultType = types.getReturnType(m._func, Any)
         target = getattr(m._func, 'fget', m._func)  # returns fget for a property OR func itself
-        cls= Lazy
-        lazyFunc = cls[resultType](lambda: target(instance))
+        lazyFunc = Lazy[resultType](lambda: target(instance))
 
         res = lazyFunc.value if isProp else lazyFunc
         setattr(instance, m.__name__, res)
