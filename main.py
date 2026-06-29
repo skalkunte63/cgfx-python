@@ -89,7 +89,7 @@ class MainShell(CommandShell):
         # gc.collect()
 
     def genericsCmd(self, args: CmdArgs):
-        from cgfx.core.types import type_cache
+        from cgfx.core.generics import type_cache
         cout << format_as_table(type_cache)
 
     def testCmd(self, args: CmdArgs):
