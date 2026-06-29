@@ -8,8 +8,9 @@ class ustr_meta(type):
 
 class ustr(str, metaclass= ustr_meta):
     """uncased string type -- A string with a case-insensitive object identity"""
-    __slots__ = ("_folded")
+    __slots__ = ("_folded", "__weakref__")
 
+    # Returns the default "zero" value for this type used by types.default_of()
     @classmethod
     def __default_of__(cls): return cls.Empty
 

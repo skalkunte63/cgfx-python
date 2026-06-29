@@ -1,14 +1,13 @@
-import ctypes
 import inspect
 import os
 from functools import reduce
 from typing import Iterable, Any
 
+from ..core import Try, errors, asType
+from ..iterables import unique
 from .cmd_args import CmdArgs
 from .cmd_editor import CmdEditor
 from .console import cout, chout
-from ..iterables import unique
-from ..core import Try, errors, asType
 
 
 # TODO: Move to tracing

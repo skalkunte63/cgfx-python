@@ -2,7 +2,9 @@ import inspect
 from concurrent.futures.thread import ThreadPoolExecutor
 from typing import Any, Callable
 
-def Try(action: Callable, *args: Any, onErr: Callable[[Exception], Any] | None = None) -> Any:
+type ErrHandler = Callable[[Exception], Any]
+
+def Try(action: Callable, *args: Any, onErr: ErrHandler | None = None) -> Any:
     try:
         return action(*args)
     except Exception as err:

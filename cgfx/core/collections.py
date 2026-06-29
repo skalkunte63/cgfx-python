@@ -9,6 +9,7 @@ class ConcurrentDict[K, V](metaclass=generic_subclass):
     A thread-safe dictionary implementation similar to .NET's ConcurrentDictionary.
     It provides atomic operations for adding, updating, and retrieving items.
     """
+    __slots__ = ("_concurrencyLevel", "_segments", "__weakref__")
 
     def __init__(m, initialData: dict[K, V] | None = None, concurrencyLevel: int = 16):
         m._concurrencyLevel = concurrencyLevel
