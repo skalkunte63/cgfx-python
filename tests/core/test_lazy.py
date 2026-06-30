@@ -2,7 +2,7 @@ import unittest
 import sys
 
 from cgfx.core import Lazy, lazyinit, asType, errors
-from cgfx.strings import ustr
+from cgfx.core import ustr
 from cgfx.iterables import distinct, first
 
 class TestLazy(unittest.TestCase):

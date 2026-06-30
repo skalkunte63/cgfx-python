@@ -1,6 +1,6 @@
 from collections import namedtuple
 from typing import Any, Iterable, Sequence
-from cgfx.strings import ustr
+from ..core import ustr
 from cgfx.iterables import unique, first
 from ..core import Try, errors, asType
 

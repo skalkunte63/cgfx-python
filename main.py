@@ -10,6 +10,7 @@ from inspect import classify_class_attrs, Attribute, ismethod, isroutine, isfunc
 import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
 from cgfx.strings import *
+from cgfx.core import ustr
 from concurrent.futures import ThreadPoolExecutor, Future
 
 from cgfx.core import trace, types, generic_subclass, Try, getMyCaller

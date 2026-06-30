@@ -1,4 +1,4 @@
-from cgfx.strings import ustr
+from cgfx.core import ustr
 
 def test_ustr_initialization():
     s = ustr("Hello")

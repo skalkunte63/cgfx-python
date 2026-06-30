@@ -3,7 +3,7 @@ from typing import Annotated
 from cgfx.core import asType, attribute, getAttributes
 from cgfx.core.types import codeToFunction
 from cgfx.shell import CommandShell
-from cgfx.strings import ustr
+from cgfx.core import ustr
 
 
 def test_attributes():
@@ -48,7 +48,7 @@ def test_as_type():
 
 def test_default_of():
     from cgfx.core.types import default_of
-    from cgfx.strings.ustr import ustr
+    from cgfx.core.ustr import ustr
     assert default_of(int) == 0
     assert default_of(str) == ""
     assert default_of(ustr) is ustr.Empty

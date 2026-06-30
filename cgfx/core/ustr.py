@@ -1,5 +1,5 @@
 import sys
-from ..core import lazyinit
+from . import lazyinit
 
 class ustr_meta(type):
     @lazyinit

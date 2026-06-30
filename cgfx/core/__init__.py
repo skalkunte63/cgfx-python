@@ -6,4 +6,5 @@ from .thread_local import ThreadLocal
 from .errors import errors
 from .stacks import getMyCaller
 from .lazy import Lazy, lazyinit
+from .ustr import ustr
 
