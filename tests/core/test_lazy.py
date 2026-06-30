@@ -1,8 +1,7 @@
 import unittest
 import sys
 
-from cgfx.core import Lazy, asType, errors
-from cgfx.decorators import lazyinit
+from cgfx.core import Lazy, lazyinit, asType, errors
 from cgfx.strings import ustr
 from cgfx.iterables import distinct, first
 

@@ -1,5 +1,4 @@
-from collections.abc import Callable
-from typing import Any
+from typing import Any, Callable
 import inspect
 
 from . import errors, types, generic_subclass
@@ -55,7 +54,7 @@ class Lazy[TResult](metaclass=generic_subclass):
     def __str__(m) -> str: return str(m._result.value[0] if m._result else None)
 
     @classmethod
-    def _bindCtorArgs(cls, *args, **kwargs) -> tuple[Callable[[], TResult] | None, TResult | None, Callable[[Exception], Any] | None]:
+    def _bindCtorArgs(cls, *args, **kwargs) -> tuple[Callable[[], Any] | None, Any | None, Callable[[Exception], Any] | None]:
         # Deconstruct expected constructor arguments: factory, defValue, onError
         sig = inspect.signature(cls.__init__)
         bound_args = sig.bind_partial(None, *args, **kwargs)
@@ -86,5 +85,78 @@ class Lazy[TResult](metaclass=generic_subclass):
         def __call__(m) -> tuple[T] | None: return Try(m._eval, onErr=lambda e: (m._onErr(e), None)[1])
         def __enter__(m): m._busy.value= True; return m
         def __exit__(m, exc_type: Exception | None, exc_val, exc_tb): m._busy.value= False; return False
+
+class lazyinit:
+    """
+    A decorator class that transforms a function, method, or property into a lazyinit-evaluated component.
+    
+    When applied as a decorator, it delays the execution of the underlying function until its value 
+    is actually accessed. The result is typically cached for subsequent accesses.
+
+    In this class and its methods, the parameter `m` refers to the instance of the `lazyinit`
+    decorator itself (equivalent to `self`).
+    """
+
+    def __init__(m, func: Callable[..., Any]):
+        """
+        Initializes the lazyinit decorator.
+
+        This method is called exactly once when the `@lazyinit` decorator is applied to a function,
+        method, or property definition (typically during module import or class definition).
+
+        :param func: The function, method, or property to be made lazyinit.
+        """
+        m._func = func
+        m.__name__ = getattr(func, '__name__', 'lazyinit')
+
+    def __get__(m, instance: Any, owner: Any) -> Any:
+        """
+        Descriptor protocol method invoked when the decorated attribute is accessed on an instance.
+
+        If the decorated element is a property:
+            - On first access: Invokes the property's getter, caches the result directly on the 
+              instance's __dict__ (replacing the descriptor), and returns the value.
+            - Subsequent accesses: Return the cached value from the instance's __dict__ 
+              without invoking this method again.
+
+        If the decorated element is a method (or any non-property):
+            - On first access: Creates a `Lazy` object wrapping the method (bound to the instance), 
+              caches this `Lazy` object on the instance's __dict__, and returns it.
+            - Subsequent accesses: Return the cached `Lazy` object.
+            - Note: The wrapped method is expected to take only `self` (no additional arguments).
+
+        :param instance: The instance through which the attribute was accessed. (e.g, class ustr)
+        :param owner: The class that owns the attribute. (e.g., metaclass ustr_meta)
+        :return: The evaluated property value or a `Lazy` object wrapping the method.
+        """
+        if instance is None: return m
+
+        isProp = isinstance(m._func, property)
+        resultType = types.getReturnType(m._func, Any)
+        target = getattr(m._func, 'fget', m._func)  # returns fget for a property OR func itself
+        lazyFunc = Lazy[resultType](lambda: target(instance))
+
+        res = lazyFunc.value if isProp else lazyFunc
+        setattr(instance, m.__name__, res)
+        return res
+
+    def __call__(m, *args, **kwargs) -> Any:
+        """
+        Invoked when the `lazyinit` instance itself is called.
+        
+        This happens when the decorator is applied to a regular function (not a class member) 
+        and that function is called.
+
+        - On first call: Invokes the underlying function with the provided arguments and caches 
+           the result in a `Lazy` object stored on the decorator instance.
+        - Subsequent calls: Return the cached result from the `Lazy` object. 
+          Note: Arguments from subsequent calls are ignored.
+
+        :param args: Positional arguments for the first call.
+        :param kwargs: Keyword arguments for the first call.
+        :return: The result of the function execution.
+        """
+        if not hasattr(m, '_lazy'): m._lazy = Lazy(m._func)
+        return m._lazy()
 
 

@@ -1,5 +1,5 @@
 import sys
-from cgfx.decorators import lazyinit
+from ..core import lazyinit
 
 class ustr_meta(type):
     @lazyinit

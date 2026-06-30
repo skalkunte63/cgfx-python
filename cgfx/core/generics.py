@@ -2,12 +2,12 @@ import inspect
 from abc import ABCMeta
 from itertools import repeat
 from collections.abc import Iterable
-from typing import Callable, Any, Annotated, get_origin, TypeVar
+from typing import Callable, Any, get_origin, TypeVar
 
 from ..iterables import unique, distinct, flatmap, first
 from . import Try, trace
 from .stacks import getMyCaller
-from .types import get_args
+from .types import get_args, isBuiltin
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
@@ -36,7 +36,6 @@ def _resolveGenericArgs(cls, args: type | tuple[type, ...], caller: Callable = N
 def realizeGeneric(cls, args: type | tuple[type, ...], *, caller: Callable = None):
     assert not hasattr(cls, "__origin__")
     from ..strings import to_single_string
-    from .types import isBuiltin
 
     def nameOf(t: type) -> str:
         return t.__name__ if isBuiltin(t) else f"{t.__module__}.{t.__name__}"
@@ -61,6 +60,8 @@ def realizeGeneric(cls, args: type | tuple[type, ...], *, caller: Callable = Non
     trace << f"[Info ] Realized {cls.__name__}[{typeParamNames}] -> {new_cls.__name__} (called by {to_single_string(caller)})"
     return new_cls
 
+
+# A metaclass to realize generic type instances as full types derived from the generic super class.
 class generic_subclass(ABCMeta):
 
     def typeOf(cls, type: TypeVar | type) -> type:
