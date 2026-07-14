@@ -44,10 +44,13 @@ def getReturnType(func: Callable[..., Any], default: type|None = None) -> type |
 #     typ= type(def_value)
 #     return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
 
-def default_of[T](t: type[T]) -> T:
-    if t in (int, str, bool, float, list, dict, set, tuple, complex): return t()
-    if hasattr(t, '__default_of__'): return t.__default_of__()
-    return None
+class defaultOf[T]:
+    def __class_getitem__(cls, item):
+        t= get_args(super().__class_getitem__(item))[0]
+
+        if t in (int, str, bool, float, list, dict, set, tuple, complex): return t()
+        if hasattr(t, '__default_of__'): return t.__default_of__()
+        return None
 
 # TODO: Optimize
 def calcSizeof(obj: Any, dump: Callable[[str], None] = None) -> int:
@@ -95,13 +98,24 @@ def getMemberValues(obj: Any, withProps: bool= False, all: bool= False) -> dict[
     slots= set(k for k, v in inspect.getmembers_static(obj) if filter(k, v))
     return {k: v for k, v in inspect.getmembers(obj) if k in slots}
 
-def getBases(obj: Any) -> tuple[type, ...]:
+def getBases(obj: type | Any) -> tuple[type, ...]:
+    """
+    Returns the direct base classes of the object's class.
+
+    _
+    """
+    cls= asType(type, obj) or type(obj)
+    mro= cls.__mro__
+    return tuple(c for c in mro if not inspect.isabstract(c) and cls in c.__subclasses__())
+
+def getHierarchy(obj: Any) -> tuple[type, ...]:
     """
     Returns the base classes of the object's class, including the class itself.
 
     _
     """
-    mro= (asType(type, obj) or type(obj)).__mro__
+    cls= asType(type, obj) or type(obj)
+    mro= cls.__mro__
     return tuple(c for c in mro if not inspect.isabstract(c))
 
 def getInterfaces(obj: Any) -> tuple[type, ...]:

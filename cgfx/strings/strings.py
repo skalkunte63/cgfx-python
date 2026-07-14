@@ -2,9 +2,21 @@ from collections import namedtuple
 from typing import Iterable, Any, Callable, List
 import sys
 import inspect
-from cgfx.iterables import NoMore
-from ..core import types
+from types import CellType
 
+from ..core.types import Try, getMemberValues, asType, getMetaclass, getInterfaces, getHierarchy
+
+NoMore = object() #TODO: Till NoMore is define at a more primitive level in core
+
+def dumpObj(obj: object) -> str:
+    fmt= formatAsLine
+    _Attr = namedtuple("_Attr", "Name Type Value")
+
+    vals = asType(dict, obj) or getMemberValues(obj, all=True)
+    text= f"RESULT -> {fmt(type(obj))}: {fmt(obj)}\n"
+    text += f"Hierarchy: {fmt(getHierarchy(obj), " <- ")}; Meta: {fmt(getMetaclass(obj))}; Interfaces: {fmt(getInterfaces(obj))}\n"
+    text += format_as_table(_Attr(k, _nameOf(type(v)), v) for k, v in vals.items())
+    return text
 
 def format_hex_dump(data: bytes) -> str:
     """Formats bytes as a hex dump.
@@ -37,16 +49,16 @@ def format_hex_dump(data: bytes) -> str:
 def format_properties(obj: Any, delimiter: str = ",", max_width: int = sys.maxsize) -> str:
     if obj is None: return "~"
 
-    props = types.getMemberValues(obj, withProps=True)
-    lines = [ f"{name}\t{_to_single_string(val, delimiter)}" for name, val in props.items() ]
+    props = getMemberValues(obj, withProps=True)
+    lines = [ f"{name}\t{formatAsLine(val, delimiter)}" for name, val in props.items()]
     return "\n".join(_expand_tabs(lines, max_width=max_width))
 
 
+#TODO: If T is a string type with TABs, then render it as though it was emitted by _to_tabbed_text OR make _expand_tabs public
 def format_as_table[T](items: Iterable[T], max_width: int = sys.maxsize, array_delimiter: str = ",", include_header: bool = True, indent: int = 0) -> str:
     tabbed = _to_tabbed_text(items, array_delimiter, include_header)
     expanded = _expand_tabs(tabbed, max_width, include_header, indent)
     return "\n".join(expanded)
-
 
 
 def _to_tabbed_text[T](items: Iterable[T], array_delimiter: str = ",", include_header: bool = True) -> Iterable[str]:
@@ -56,13 +68,17 @@ def _to_tabbed_text[T](items: Iterable[T], array_delimiter: str = ",", include_h
 
     it = iter(items)
     if (first := next(it, NoMore)) is NoMore: return
+    if isinstance(first, str):
+        yield first
+        yield from it
+        return
 
     props = getattr(first, "_fields", [n for n in dir(first) if not n.startswith('_')])
 
     if include_header: yield "\t".join(props)
 
     def get_row(item):
-        return "\t".join(_to_single_string(getattr(item, p, None), array_delimiter) for p in props)
+        return "\t".join(formatAsLine(getattr(item, p, None), array_delimiter) for p in props)
 
     yield get_row(first)
     for item in it:
@@ -100,7 +116,7 @@ def _expand_tabs(items: Iterable[str], max_width: int = sys.maxsize, header_incl
 def _format_named_values[T](items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
     lines = []
     for item in items:
-        val = _to_single_string(valueOf(item), delimiter)
+        val = formatAsLine(valueOf(item), delimiter)
         lines.append(f"{nameOf(item)}\t{val}")
     return _expand_tabs(lines)
 
@@ -116,18 +132,25 @@ def _trim_with_ellipses(s: str, max_len: int) -> str:
     if max_len < 6: return s[:max_len]
     return s[:max_len - 3] + "..."
 
-def _to_single_string(prop_val: Any, delimiter: str= ",") -> str:
-    if prop_val is None: return "~"
+# TODO: Move this to a different general module (types?)
+def _nameOf(obj: Any) -> str:
+    if name:= getattr(obj, "__qualname__", None): return name;
 
-    if inspect.isclass(prop_val): return getattr(prop_val, "__name__", str(prop_val))
+    name= getattr(obj, "__name__", None)
+    if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
+        prefix= f"{_nameOf(type(tgt))}."
+        if not name.startswith(prefix): name= prefix + name;
+    return name
 
-    if callable(prop_val):
-        try:
-            name = getattr(prop_val, "__name__", "unknown")
-            sig = inspect.signature(prop_val)
-            return f"def {name}{sig}: ..."
-        except (ValueError, TypeError): return str(prop_val)
+def formatAsLine(obj: Any, delimiter: str= ",") -> str:
+    if obj is None: return "~"
+    if inspect.isclass(obj): return _nameOf(obj) or str(obj)
+    if callable(obj):
+        sig= str(Try(inspect.signature, obj, onErr=lambda _: "(...)")).split("->", 1)[0].strip()
+        return f"{_nameOf(obj)}{sig}"
+    if isinstance(obj, CellType): return f"cell({formatAsLine(obj.cell_contents)})"
+    if isinstance(obj, tuple): return f"({delimiter.join(map(formatAsLine, obj))}{',' * (len(obj) <= 1)})"
+    if isinstance(obj, list): return f"[{delimiter.join(map(formatAsLine, obj))}]"
+    if isinstance(obj, (set, range)): return delimiter.join(map(formatAsLine, obj))
 
-    if isinstance(prop_val, (list, tuple, set, range)): return delimiter.join(map(_to_single_string, prop_val))
-
-    return str(prop_val)
+    return str(obj)

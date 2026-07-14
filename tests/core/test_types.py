@@ -47,27 +47,27 @@ def test_as_type():
     assert asType(CommandShell, MockShell()) is not None
 
 def test_default_of():
-    from cgfx.core.types import default_of
+    from cgfx.core.types import defaultOf
     from cgfx.core.ustr import ustr
-    assert default_of(int) == 0
-    assert default_of(str) == ""
-    assert default_of(ustr) is ustr.Empty
-    assert default_of(bool) is False
-    assert default_of(float) == 0.0
-    assert default_of(list) == []
-    assert default_of(dict) == {}
-    assert default_of(set) == set()
-    assert default_of(tuple) == ()
-    assert default_of(object) is None
+    assert defaultOf[int] == 0
+    assert defaultOf[str] == ""
+    assert defaultOf[ustr] is ustr.Empty
+    assert defaultOf[bool] is False
+    assert defaultOf[float] == 0.0
+    assert defaultOf[list] == []
+    assert defaultOf[dict] == {}
+    assert defaultOf[set] == set()
+    assert defaultOf[tuple] == ()
+    assert defaultOf[object] is None
     class MyClass: pass
-    assert default_of(MyClass) is None
+    assert defaultOf[MyClass] is None
 
     class CustomDefault:
         @classmethod
         def __default_of__(cls): return cls(42)
         def __init__(self, val): self.val = val
     
-    default_instance = default_of(CustomDefault)
+    default_instance = defaultOf[CustomDefault]
     assert isinstance(default_instance, CustomDefault)
     assert default_instance.val == 42
 

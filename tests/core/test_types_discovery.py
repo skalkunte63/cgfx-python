@@ -1,6 +1,6 @@
 import unittest
 from abc import ABC, ABCMeta, abstractmethod
-from cgfx.core.types import getBases, getInterfaces, getMetaclass
+from cgfx.core.types import getBases, getInterfaces, getMetaclass, getHierarchy
 
 class ITest(ABC):
     @abstractmethod
@@ -17,13 +17,25 @@ class TestTypesDiscovery(unittest.TestCase):
     def test_getBases(self):
         obj = Implementation()
         bases = getBases(obj)
+        self.assertNotIn(Implementation, bases)
+        self.assertIn(Base, bases)
+        self.assertNotIn(object, bases)
+        self.assertNotIn(ITest, bases)
+
+        # Test with class itself
+        bases_cls = getBases(Implementation)
+        self.assertEqual(bases, bases_cls)
+
+    def test_getHierarchy(self):
+        obj = Implementation()
+        bases = getHierarchy(obj)
         self.assertIn(Implementation, bases)
         self.assertIn(Base, bases)
         self.assertIn(object, bases)
         self.assertNotIn(ITest, bases)
 
         # Test with class itself
-        bases_cls = getBases(Implementation)
+        bases_cls = getHierarchy(Implementation)
         self.assertEqual(bases, bases_cls)
 
     def test_getInterfaces(self):
