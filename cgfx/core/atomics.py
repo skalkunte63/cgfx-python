@@ -3,9 +3,11 @@ import ctypes
 from ctypes import Structure
 from typing import ContextManager
 
-from . import generic_subclass
+from .generics import generictype
 
-class Atomic[T](metaclass= generic_subclass):
+
+@generictype
+class Atomic[T]:
     """
     Atomic object wrapper for Python objects.
 
@@ -15,12 +17,13 @@ class Atomic[T](metaclass= generic_subclass):
     """
     __slots__ = ("_atom",)
 
-    class _uint(Structure):
+    class _intptr(Structure):
         _fields_ = [("_addr", ctypes.c_uint64)]
         def __init__(m, value: int = 0): super().__init__(); m._addr = value
 
     def __init__(m, value: T | None = None):
-        m._atom = m._uint(id(value))
+        m._atom = m._intptr(id(value))
+        ctypes.pythonapi.Py_IncRef(ctypes.py_object(value))
 
     @property
     def value(m) -> T | None: return m()

@@ -1,13 +1,17 @@
 from typing import Any, Callable
 import inspect
 
-from . import errors, types, generic_subclass
+from . import errors, types
+from .generics import generictype
+
 from cgfx.iterables import *
 from .thread_local import ThreadLocal
 from .core import Try, trace
 from .atomics import Atomic
+from .types import get_args
 
-class Lazy[TResult](metaclass=generic_subclass):
+@generictype
+class Lazy[TResult]():
     __slots__ = ("_result", "_tls")
 
     def __new__(cls, *args, **kwargs):
@@ -33,10 +37,11 @@ class Lazy[TResult](metaclass=generic_subclass):
         m._result = Atomic[tuple[TResult]]()
         m._tls = m._ContextFactory[TResult](factory, defValue, onError or errors.Throw)
 
-        trace << f"[Note] Instance of {type(m)} constructed. {type(m).__type_params__} (T= {type(m).typeOf(TResult)})"
+        trace << f"[Note] Instance of {type(m)} constructed. (T= {TResult})"
 
+# TODO: fix this to the commented code when TResult is resolved for properties
     @property
-    def ResultType(m) -> type: return type(m).typeOf(TResult)
+    def ResultType(m) -> type: return first(get_args(type(m))) # return TResult
     """Returns the type or class of the result of the factory function."""
 
     @property
@@ -61,7 +66,8 @@ class Lazy[TResult](metaclass=generic_subclass):
         bound_args.apply_defaults()
         return tuple(list(bound_args.arguments.values())[1:])
 
-    class _ContextFactory[T](Callable[[], tuple[T] | None], metaclass=generic_subclass):
+    @generictype
+    class _ContextFactory[T](Callable[[], tuple[T] | None]):
         __slots__ = ("_onErr", "_factory", "_defvalue", "_busy")
 
         def __init__(m, factory: Callable[[], T | None], defValue: T | None, on_error: Callable[[Exception], Any] | None = None):
@@ -108,22 +114,11 @@ class lazyinit:
         """
         m._func = func
         m.__name__ = getattr(func, '__name__', 'lazyinit')
+        #TODO: make this expose more dunder attributes for a function
 
     def __get__(m, instance: Any, owner: Any) -> Any:
         """
         Descriptor protocol method invoked when the decorated attribute is accessed on an instance.
-
-        If the decorated element is a property:
-            - On first access: Invokes the property's getter, caches the result directly on the 
-              instance's __dict__ (replacing the descriptor), and returns the value.
-            - Subsequent accesses: Return the cached value from the instance's __dict__ 
-              without invoking this method again.
-
-        If the decorated element is a method (or any non-property):
-            - On first access: Creates a `Lazy` object wrapping the method (bound to the instance), 
-              caches this `Lazy` object on the instance's __dict__, and returns it.
-            - Subsequent accesses: Return the cached `Lazy` object.
-            - Note: The wrapped method is expected to take only `self` (no additional arguments).
 
         :param instance: The instance through which the attribute was accessed. (e.g, class ustr)
         :param owner: The class that owns the attribute. (e.g., metaclass ustr_meta)
@@ -133,7 +128,7 @@ class lazyinit:
 
         isProp = isinstance(m._func, property)
         resultType = types.getReturnType(m._func, Any)
-        target = getattr(m._func, 'fget', m._func)  # returns fget for a property OR func itself
+        target = getattr(m._func, 'fget', m._func)  # returns fget for a property OR member func itself
         lazyFunc = Lazy[resultType](lambda: target(instance))
 
         res = lazyFunc.value if isProp else lazyFunc

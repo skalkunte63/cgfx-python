@@ -1,11 +1,12 @@
 import threading
 from typing import Callable
 
-from . import generic_subclass
-from .types import default_of
+from .generics import generictype
+from .types import defaultOf
 
 
-class ThreadLocal[T](metaclass=generic_subclass):
+@generictype
+class ThreadLocal[T]():
     """
     A container for thread-local values with support for default values.
 
@@ -23,8 +24,12 @@ class ThreadLocal[T](metaclass=generic_subclass):
                         callable returning None.
         """
         # TODO: the default factory should ideally return default(T), a 'zero' value for the type T
-        m._default: Callable[[], T] = default or (lambda: default_of(type(m).typeOf(T)))
+        m._default: Callable[[], T] = default or (lambda: defaultOf[T])
         m._local = threading.local()
+
+    def swap(m, val: T) -> T | None:
+        old, m.value = m.value, val
+        return old
 
     @property
     def value(m) -> T: return getattr(m._local, 'value', m._default())
