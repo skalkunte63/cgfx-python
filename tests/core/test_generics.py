@@ -2,7 +2,8 @@ import unittest
 from typing import TypeVar, Generic
 from cgfx.core.generics import generictype, type_cache
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, get_args, getHierarchy
-from cgfx.strings import formatAsLine as fmt
+from cgfx.strings import formatAsLine as fmt, format_as_table
+from cgfx.core import trace
 
 T = TypeVar("T")
 S = TypeVar("S")
@@ -19,6 +20,7 @@ class SimpleGeneric[T]:
     
     def get_default(self):
         return defaultOf[T]
+
 
 @generictype
 class BaseOuter[T]:
@@ -123,6 +125,17 @@ class TestGenerics(unittest.TestCase):
         # This now passes because NestedInner is realized as a member of NestedOuter[int]
         self.assertEqual(inst.get_outer_t_name(), "int")
         self.assertEqual(inst.get_inner_u_name(), "str")
+
+        outer_complex= NestedOuter[complex]
+        inner_str = outer_complex.NestedInner[str]
+        self.assertEqual(inner_str.__name__, "NestedInner[str]")
+        inst = inner_str()
+        self.assertEqual(inst.get_outer_t_name(), "complex")
+
+        #from core import trace
+        #from core.generics import type_cache
+        #from strings import format_as_table
+        trace << format_as_table(type_cache)
 
     def test_inheritance_realization(self):
         derived_float = DerivedGeneric[float]

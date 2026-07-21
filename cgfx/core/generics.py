@@ -22,7 +22,7 @@ def generictype(cls):
 def get_params(cls: type) -> tuple[TypeVar, ...]:
     return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
 
-def realizeGeneric(cls: type, args: type | tuple[type, ...]):
+def realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | None = None):
     if cls is Generic or not issubclass(cls, Generic) or not get_params(cls): raise TypeError(f"{cls.__name__} is not a supported generic type")
 
     assert _isUnrealizedGeneric(cls), f"{cls.__name__} is already realized or is not generic"
@@ -33,11 +33,11 @@ def realizeGeneric(cls: type, args: type | tuple[type, ...]):
     cls= _get_generic_origin(cls)
 
     mapping= _TypeMapping(cls, args)
-    typeKey= (cls, mapping.args)
+    typeKey= (cls, mapping.args, outerType)
 
     if mapping.isRealized and (res := type_cache.get(typeKey, None)): return res
 
-    trace << f"<Begin> Realizing {cls.__name__}[{fmt(get_params(cls)).strip("(),")}] (mapping: {fmt(mapping.params)} -> {fmt(mapping.args)})"
+    trace << f"<Begin> Realizing {cls.__name__}[{fmt(get_params(cls)).strip("(),")}] (mapping: {fmt(mapping.params)} -> {fmt(mapping.args)}; outer: {fmt(outerType)})"
 
     baseCls= cls
     if mapping.isRealized:
@@ -51,10 +51,21 @@ def realizeGeneric(cls: type, args: type | tuple[type, ...]):
 
     if not _isUnrealizedGeneric(new_cls):
         # Amend closures with all parameters in the hierarchy
-        _amendClosures(new_cls, *zip(mapping.params, mapping.args))
+        pairs = list(zip(mapping.params, mapping.args))
+        if outerType:
+            outer_mapping = _TypeMapping(outerType)
+            pairs.extend(zip(outer_mapping.params, outer_mapping.args))
+        _amendClosures(new_cls, *pairs)
         type_cache[typeKey] = new_cls
 
     trace << f"<End> Realized {cls.__name__}[{fmt(mapping.params).strip("(),")}] -> {fmt(new_cls)}"
+
+    # Wrap nested generics in _NestedType
+    # We look at the origin class (cls) to find nested generics it might have defined
+    for name, attr in cls.__dict__.items():
+        if isinstance(attr, type) and issubclass(attr, Generic) and _isUnrealizedGeneric(attr):
+            setattr(new_cls, name, _NestedType(attr, new_cls))
+
     return new_cls
 
 def _realizeBase(base: type, subTypeMap: _TypeMapping) -> type:
@@ -189,6 +200,23 @@ class _TypeMapping:
     def __getitem__(m, key: TypeVar | str) -> Any:
         k= asType(TypeVar, key).__name__ or key
         return first(typ for T, typ in zip(m._params, m._args) if k == T.__name__)
+
+class _NestedType:
+    def __init__(self, nested: type, enclosing: type):
+        self._nested = nested
+        self._enclosing = enclosing
+
+    def __getattr__(self, name):
+        return getattr(self._nested, name)
+
+    def __getitem__(self, args):
+        return realizeGeneric(self._nested, args, self._enclosing)
+
+    def __call__(self, *args, **kwargs):
+        return self._nested(*args, **kwargs)
+
+    def __repr__(self):
+        return f"NestedType({self._nested.__name__}, enclosing={self._enclosing.__name__})"
 
 # Obsolete metaclass to realize generic type instances as full types derived from the generic super class.
 class ___generic_subclass(ABCMeta):
