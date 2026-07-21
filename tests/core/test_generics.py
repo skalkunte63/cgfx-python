@@ -1,16 +1,19 @@
 import unittest
 from typing import TypeVar, Generic
 from cgfx.core.generics import generictype, type_cache
-from cgfx.core.types import defaultOf
+from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, get_args, getHierarchy
+from cgfx.strings import formatAsLine as fmt
 
 T = TypeVar("T")
 S = TypeVar("S")
+
 
 @generictype
 class SimpleGeneric[T]:
     def get_type_name(self):
         return T.__name__
-    
+
+    # noinspection PyTypeHints
     def is_instance_of_t(self, val):
         return isinstance(val, T)
     
@@ -18,7 +21,16 @@ class SimpleGeneric[T]:
         return defaultOf[T]
 
 @generictype
-class NestedOuter[T]:
+class BaseOuter[T]:
+    @generictype
+    class BaseNestedInner[U]:
+        def get_outer_t_name(self):
+            return T.__name__
+        def get_inner_u_name(self):
+            return U.__name__
+
+@generictype
+class NestedOuter[T](BaseOuter[T]):
     @generictype
     class NestedInner[U]:
         def get_outer_t_name(self):
@@ -39,6 +51,27 @@ class DerivedGeneric[S](BaseGeneric[S]):
     def derived_method(self):
         return S
 
+@generictype
+class Test[T]:
+    @generictype
+    class _nested[T]:
+        def activate(m) -> T: return defaultOf[T]
+
+    def __init__(m): m.myType= f"MyType: {T}"
+
+    def make(m) -> T:
+        nested_inst = m._nested[T]()
+        return nested_inst.activate()
+
+class Test2[S](Test[S]):
+    def __init__(m): super().__init__()
+
+    @property
+    def ItemType(m) -> str: return S.__qualname__
+    def create(m): return m.make()
+
+
+
 class TestGenerics(unittest.TestCase):
     def test_basic_realization(self):
         int_gen = SimpleGeneric[int]
@@ -51,7 +84,17 @@ class TestGenerics(unittest.TestCase):
         # In realizeGeneric: traits = {..., "__args__": args, ...}
         # If args was int, then __args__ is int.
         self.assertEqual(int_gen.__args__, int)
-        
+
+    def test_typevar_propagation(self):
+        obj= Test2[complex]()
+
+        fmt(getHierarchy(obj))
+        self.assertEqual(fmt(getHierarchy(obj), " <- "), "(Test2[complex] <- Test2 <- Test[complex] <- Test <- Generic <- object)")
+
+        child= obj.create()
+        self.assertIs(type(child), complex)
+        self.assertEqual(child, 0j)
+
     def test_type_caching(self):
         self.assertIs(SimpleGeneric[int], SimpleGeneric[int])
         self.assertIs(SimpleGeneric[complex], SimpleGeneric[complex])

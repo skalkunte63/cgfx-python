@@ -1,157 +1,144 @@
+import itertools
 import types
 from abc import ABCMeta
-from itertools import repeat
+from collections.abc import Callable
 from typing import Any, TypeVar, Generic
 
-from . import trace
-from .types import get_args, isBuiltin, asType, getBases
+from . import trace, errors
+from .types import get_args, isBuiltin, asType, getBases, getHierarchy
 from ..iterables import unique, distinct, flatmap, first
-from ..strings import formatAsLine as fmt, dumpObj
+from ..strings import formatAsLine as fmt, dumpObj, format_as_table
 
 type_cache = {} #TODO: make thread safe for concurrent operations
+
+#TODO: Nested generics should implicitly be parameterized by their outer type mapping at realization time
 
 def generictype(cls):
     """A decorator applied to a generic class to enable strong-typed realization."""
     setattr(cls, "__class_getitem__", classmethod(realizeGeneric))
+    if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
     return cls
 
 def get_params(cls: type) -> tuple[TypeVar, ...]:
     return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
 
 def realizeGeneric(cls: type, args: type | tuple[type, ...]):
-    # if cls is Generic or not issubclass(cls, Generic) or not get_params(cls): raise TypeError(f"{cls.__name__} is not a supported generic type")
-    if not (issubclass(cls, Generic) or hasattr(cls, "__origin__")) or not get_params(cls): raise TypeError(f"{cls.__name__} is not a supported generic type")
+    if cls is Generic or not issubclass(cls, Generic) or not get_params(cls): raise TypeError(f"{cls.__name__} is not a supported generic type")
 
-    if not _isUnrealizedGeneric(cls): trace << f"[Error] {cls.__name__}[{fmt(get_args(cls))}] is already realized"
-
-    # actual_cls is the original generic class (e.g., SimpleGeneric, NestedOuter, DerivedGenericDecorated)
-    # If cls is already a realized type, we want its origin.
-    # If it's an amended clone from Nested specialization, we also want its origin.
-    origin = getattr(cls, "__origin__", cls)
+    assert _isUnrealizedGeneric(cls), f"{cls.__name__} is already realized or is not generic"
 
     def nameOf(t: type) -> str:
         return t.__name__ if isBuiltin(t) else f"{t.__module__}.{t.__name__}"
 
-    mapping= _TypeMapping(origin, args)
-    # Use the specific cls (the one requested) in the cache key if it's a subclass
+    cls= _get_generic_origin(cls)
+
+    mapping= _TypeMapping(cls, args)
     typeKey= (cls, mapping.args)
 
-    if mapping.isRealized and (res := type_cache.get(typeKey, None)) is not None: return res
+    if mapping.isRealized and (res := type_cache.get(typeKey, None)): return res
 
-    new_bases= (cls,)
+    trace << f"<Begin> Realizing {cls.__name__}[{fmt(get_params(cls)).strip("(),")}] (mapping: {fmt(mapping.params)} -> {fmt(mapping.args)})"
+
+    baseCls= cls
     if mapping.isRealized:
-        # Base generic might need realization with subclass's mapping
         realized_bases= tuple(_realizeBase(b, mapping) for b in getBases(cls))
-        new_bases= (_rebaseType(cls, realized_bases),)
+        baseCls= _rebaseType(cls, realized_bases)
 
     name= f"{cls.__name__}[{ ",".join(map(nameOf, mapping.args)) }]"
-    traits= {"__slots__": (), "__module__": cls.__module__, "__origin__": origin, "__orig_class__": args, "__args__": args, "__type_params__": mapping.params }
-    new_cls = types.new_class(name, new_bases, exec_body=lambda ns: ns.update(traits))
-
-    # We must ensure that methods from cls (and its bases) are available on new_cls
-    # and specialized if they were not inherited via rebase
-    if mapping.isRealized:
-        for src in (cls,) + cls.__mro__:
-            if src is object or src is Generic: continue
-            for k, v in src.__dict__.items():
-                if k not in new_cls.__dict__ and k not in ("__dict__", "__weakref__", "__module__", "__doc__", "__abstractmethods__", "_abc_impl"):
-                    setattr(new_cls, k, v)
-        
-        # Ensure we also amend with any outer parameters if this is an inherited generic
-        # but wait, mapping already contains all resolved arguments for the entire hierarchy.
+    traits= {"__slots__": (), "__module__": cls.__module__, "__origin__": cls, "__orig_class__": args, "__args__": args, "__type_params__": mapping.params }
+    if cls.__qualname__ != cls.__name__: traits["__qualname__"]= f"{cls.__qualname__}[{ ",".join(map(nameOf, mapping.args)) }]"
+    new_cls = types.new_class(name, (baseCls,), exec_body=lambda ns: ns.update(traits))
 
     if not _isUnrealizedGeneric(new_cls):
         # Amend closures with all parameters in the hierarchy
-        all_params = mapping.params
-        all_args = mapping.args
-        _amendClosures(new_cls, *zip(all_params, all_args))
+        _amendClosures(new_cls, *zip(mapping.params, mapping.args))
         type_cache[typeKey] = new_cls
 
-    trace << f"[Note] Realized {cls.__name__}[{fmt(mapping.params).strip("(),")}] -> {fmt(new_cls)}"
+    trace << f"<End> Realized {cls.__name__}[{fmt(mapping.params).strip("(),")}] -> {fmt(new_cls)}"
     return new_cls
 
 def _realizeBase(base: type, subTypeMap: _TypeMapping) -> type:
-    return realizeGeneric(base.__origin__, _TypeMapping(base).resolveArgs(subTypeMap).args) if _isUnrealizedGeneric(base) else base
+    return realizeGeneric(base, _TypeMapping(base).resolveArgs(subTypeMap).args) if _isUnrealizedGeneric(base) else base
 
 #TODO: Arrange to use this once per realized type (currently used twice)
-def _amendClosures(new_cls: type, *pairs: tuple[Any, Any]):
+def _amendClosures(new_cls: type, *pairs: tuple[TypeVar|type, type], allowClone: bool= False) -> None:
+    from types import FunctionType as function
+
     def make_cell(val): return (lambda: val).__closure__[0]
+    def _areSame(a, b):
+        return a is b or (isinstance(a, TypeVar) and isinstance(b, TypeVar) and a.__name__ == b.__name__)
 
     def map_cell(cell: types.CellType):
         data = cell.cell_contents
+        return first(make_cell(new) for old, new in pairs if _areSame(data, old)) or cell
 
-        for old, new in pairs:
-            if data is old: return make_cell(new)
-            # Match by name if it's a TypeVar. We must check data and old for TypeVar-ness.
-            if isinstance(data, TypeVar) and (isinstance(old, TypeVar) or hasattr(old, "__name__")) and data.__name__ == getattr(old, "__name__", None):
-                return make_cell(new)
-        return cell
-
-    def process_func(func):
-        if not isinstance(func, types.FunctionType) or not func.__closure__:
-            return func
+    def tryamend(func):
+        if not isinstance(func, types.FunctionType) or not func.__closure__: return func
 
         new_closure = tuple(map(map_cell, func.__closure__))
-        if new_closure == func.__closure__:
-            return func
+        if new_closure == func.__closure__: return func
 
         new_func = types.FunctionType(func.__code__, func.__globals__, func.__name__, func.__defaults__, new_closure, func.__kwdefaults__)
+        new_func.__module__ = func.__module__
         new_func.__annotations__ = func.__annotations__
         new_func.__doc__ = func.__doc__
-        new_func.__module__ = func.__module__
         return new_func
+
+    def amendObj(funcs: tuple[function, ...], build_new_f: Callable[..., Any]):
+        new_f = tuple(map(tryamend, funcs))
+        return build_new_f(*new_f) if new_f != funcs else None
+
+    def getMembers(cls: type, exclude: Callable[[str], bool] = None) -> dict[str, Any]:
+        members= dict()
+        included= (lambda s: not exclude(s)) if exclude else True
+        mro= tuple(itertools.takewhile(lambda t: t not in (Generic, object), cls.__mro__))
+
+        for name in filter(included , dir(cls)):
+            attr = first(t.__dict__[name] for t in mro if name in t.__dict__)
+            if attr is not None: members[name] = attr
+
+        return members
+
+    includes= ("__call__","__eq__","__format__","__ge__","__gt__","__init__","__le__","__lt__","__ne__","__repr__","__slots__","__str__")
+    members= getMembers(new_cls, lambda name: name.startswith("__") and name not in includes)
+    changes= {}
 
     # Handle all attributes, including inherited ones that need amendment
     # We must not modify bases, so we create local copies in new_cls
-    for attr_name in dir(new_cls):
-        if attr_name.startswith("__") and attr_name not in ("__init__", "__str__", "__repr__", "__call__"):
-            continue
-            
-        # We need to get the actual object without triggering descriptors
-        attr = None
-        for base in new_cls.__mro__:
-            if attr_name in base.__dict__:
-                attr = base.__dict__[attr_name]
-                break
-        
-        if attr is None: continue
+    for mbrName, member in members.items():
+        match (new_mbr := member):
+            case function(): new_mbr = tryamend(member)
+            case classmethod(): new_mbr = amendObj((member.__func__,), classmethod)
+            case staticmethod(): new_mbr = amendObj((member.__func__,), staticmethod)
+            case property(): new_mbr = amendObj((member.fget, member.fset, member.fdel), property)
+            case type(): new_mbr= _amendClosures(member, *pairs, allowClone= True)
+            case _: trace << f"[Trace] Unhandled attribute type: {type(member)} -> {mbrName} = {member}"
 
-        new_attr = None
-        if isinstance(attr, types.FunctionType):
-            new_attr = process_func(attr)
-        elif isinstance(attr, classmethod):
-            new_f = process_func(attr.__func__)
-            if new_f is not attr.__func__: new_attr = classmethod(new_f)
-        elif isinstance(attr, staticmethod):
-            new_f = process_func(attr.__func__)
-            if new_f is not attr.__func__: new_attr = staticmethod(new_f)
-        elif isinstance(attr, property):
-            new_fget = process_func(attr.fget)
-            new_fset = process_func(attr.fset)
-            new_fdel = process_func(attr.fdel)
-            if new_fget is not attr.fget or new_fset is not attr.fset or new_fdel is not attr.fdel:
-                new_attr = property(new_fget, new_fset, new_fdel, attr.__doc__)
-        elif isinstance(attr, type) and hasattr(attr, "__class_getitem__"):
-            # Nested generic class. To isolate it, we MUST clone it for this outer realization
-            # if it hasn't been cloned yet.
-            if attr_name not in new_cls.__dict__:
-                nested_traits = {k: v for k, v in attr.__dict__.items() if k not in ("__dict__", "__weakref__")}
-                origin = getattr(attr, "__origin__", attr)
-                params = getattr(attr, "__type_params__", ())
-                def setup_nested(ns):
-                    ns.update(nested_traits)
-                    ns["__origin__"] = origin
-                    ns["__type_params__"] = params
-                new_nested = types.new_class(attr.__name__, (attr,), exec_body=setup_nested)
-                setattr(new_cls, attr_name, new_nested)
-                # Recursively amend the cloned nested class
-                _amendClosures(new_nested, *pairs)
-            else:
-                # If it's already local, just recursively amend it
-                _amendClosures(attr, *pairs)
+        if new_mbr and new_mbr is not member:
+            changes[mbrName] = new_mbr
 
-        if new_attr and new_attr is not attr:
-            setattr(new_cls, attr_name, new_attr)
+    if changes:
+        trace << f"[TYPES] {"Cloning" if allowClone else "Amending"} {new_cls.__name__} with:\n{format_as_table(changes)}"
+
+        if allowClone: return _cloneType(new_cls, overrides= changes)
+
+        for name, val in changes.items(): setattr(new_cls, name, val)
+
+    if not changes: trace << f"[Warn ] No changes to {new_cls.__name__}"
+
+    return new_cls
+
+def _cloneType(cls: type, bases: tuple[type]|None= None, overrides: dict[str, Any] = None) -> type:
+    attrs= cls.__dict__
+    excluded = {'__dict__', '__weakref__', '__module__', '__doc__', '__abstractmethods__', '_abc_impl'}
+    excluded.update(flatmap(attrs.get("__slots__", ())))
+
+    namespace = overrides or {}
+    namespace.update({k: v for k, v in attrs.items() if k not in namespace and k not in excluded})
+    if cls.__qualname__ != cls.__name__: namespace["__qualname__"] = cls.__qualname__
+    namespace['__module__'] = cls.__module__  # Ensure the module name is preserved
+
+    return types.new_class(cls.__name__, bases or cls.__bases__, exec_body=lambda ns: ns.update(namespace))
 
 
 def _rebaseType(cls: type, new_bases: tuple[type]) -> type:
@@ -163,25 +150,16 @@ def _rebaseType(cls: type, new_bases: tuple[type]) -> type:
 
     if {*getBases(cls)} == {*new_bases}: return cls
 
-    # Extract the original class's namespace
-    # We exclude attributes that are automatically managed by Python for the original class
-    excluded = { '__dict__', '__weakref__', '__module__', '__doc__', '__abstractmethods__', '_abc_impl', '__slots__' }
-    namespace = {name:value   for name, value in cls.__dict__.items() if name not in excluded }
-    namespace['__module__'] = cls.__module__ # Ensure the module name is preserved
-
-    # Clone the class 'cls' with the designated base types
-    # Use types.new_class to handle metaclass resolution correctly if new_base has one
-    new_cls = types.new_class(cls.__name__, new_bases, exec_body=lambda ns: ns.update(namespace))
-
-    # update closure references to the original base type
-    _amendClosures(new_cls, (cls, new_cls)) #TODO: Support multiple bases
+    new_cls= _cloneType(cls, new_bases)
+    _amendClosures(new_cls, (cls, new_cls))
     
-    # Also ensure it has __origin__ so it can be further realized if needed
-    setattr(new_cls, "__origin__", getattr(cls, "__origin__", cls))
-
     trace << f"[Note] Rebased {cls.__name__}{fmt(getBases(cls))} -> {fmt(new_cls)}{fmt(getBases(new_cls))}\n{dumpObj(new_cls)}"
 
     return new_cls
+
+def _get_generic_origin(cls: type) -> type | None:
+    clsdict= cls.__mro__[0].__dict__
+    return clsdict["__origin__"] if "__origin__" in clsdict else cls
 
 def _isUnrealizedGeneric(cls: type) -> bool:
     if cls is Generic or not issubclass(cls, Generic): return False

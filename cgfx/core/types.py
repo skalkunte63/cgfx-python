@@ -1,4 +1,5 @@
 import inspect
+from functools import reduce
 from types import MemberDescriptorType, FunctionType, CodeType
 from collections.abc import Iterable
 from typing import Callable, Any, get_type_hints, Annotated, get_origin
@@ -14,6 +15,37 @@ def get_args(cls: type) -> tuple[type, ...]:
 
 def asType[T](t: type[T], value: T) -> T | None:
     return value if isinstance(value, t) else None
+
+def nameOf(obj: Any) -> str:
+    if name:= getattr(obj, "__qualname__", None): return name;
+
+    name= getattr(obj, "__name__", None)
+    if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
+        prefix= f"{nameOf(type(tgt))}."
+        if not name.startswith(prefix): name= prefix + name;
+    return name
+
+def getOuterClass(cls: type) -> type | None:
+    """
+    If the argument is a nested type, returns the type object for its immediate outer or enclosing class, 
+    or None if the argument is not a nested type.
+    """
+    if not isinstance(cls, type): return None
+    
+    qualname = getattr(cls, "__qualname__", "")
+
+    # Example: TopLevel.Nested -> ["TopLevel", "Nested"]
+    # Example: TopLevel.method.<locals>.LocalInMethod -> ["TopLevel.method.<locals>", "LocalInMethod"]
+    outer_name = first(qualname.rsplit(".", 1)[0:-1])
+    if not outer_name: return None
+    if outer_name.endswith(".<locals>"): return None
+
+    # For local classes, the outer name might end with <locals>
+    # e.g., 'TopLevel.method.<locals>'
+
+    if not (module:= sys.modules.get(cls.__module__)): return None
+    curr = reduce(lambda obj, name: obj and getattr(obj, name, None), outer_name.split("."), module)
+    return asType(type, curr)
 
 def isBuiltin(t: type) -> bool: return t.__module__ == str.__module__
 
@@ -105,8 +137,7 @@ def getBases(obj: type | Any) -> tuple[type, ...]:
     _
     """
     cls= asType(type, obj) or type(obj)
-    mro= cls.__mro__
-    return tuple(c for c in mro if not inspect.isabstract(c) and cls in c.__subclasses__())
+    return tuple(filter(lambda t: not inspect.isabstract(t), cls.__bases__))
 
 def getHierarchy(obj: Any) -> tuple[type, ...]:
     """

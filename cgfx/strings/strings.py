@@ -4,7 +4,7 @@ import sys
 import inspect
 from types import CellType
 
-from ..core.types import Try, getMemberValues, asType, getMetaclass, getInterfaces, getHierarchy
+from ..core.types import Try, getMemberValues, asType, getMetaclass, getInterfaces, getHierarchy, nameOf
 
 NoMore = object() #TODO: Till NoMore is define at a more primitive level in core
 
@@ -15,7 +15,7 @@ def dumpObj(obj: object) -> str:
     vals = asType(dict, obj) or getMemberValues(obj, all=True)
     text= f"RESULT -> {fmt(type(obj))}: {fmt(obj)}\n"
     text += f"Hierarchy: {fmt(getHierarchy(obj), " <- ")}; Meta: {fmt(getMetaclass(obj))}; Interfaces: {fmt(getInterfaces(obj))}\n"
-    text += format_as_table(_Attr(k, _nameOf(type(v)), v) for k, v in vals.items())
+    text += format_as_table(_Attr(k, nameOf(type(v)), v) for k, v in vals.items())
     return text
 
 def format_hex_dump(data: bytes) -> str:
@@ -113,13 +113,6 @@ def _expand_tabs(items: Iterable[str], max_width: int = sys.maxsize, header_incl
     for item in queue: yield format_line(item)
     for item in it: yield format_line(item)
 
-def _format_named_values[T](items: Iterable[T], nameOf: Callable[[T], str], valueOf: Callable[[T], Any], delimiter: str = ",") -> Iterable[str]:
-    lines = []
-    for item in items:
-        val = formatAsLine(valueOf(item), delimiter)
-        lines.append(f"{nameOf(item)}\t{val}")
-    return _expand_tabs(lines)
-
 # Implementation Helpers
 
 def _accumulate_col_widths(list_widths: List[int], cols: List[int], accumulate: Callable[[int, int], int], max_col_width: int = sys.maxsize):
@@ -133,21 +126,21 @@ def _trim_with_ellipses(s: str, max_len: int) -> str:
     return s[:max_len - 3] + "..."
 
 # TODO: Move this to a different general module (types?)
-def _nameOf(obj: Any) -> str:
-    if name:= getattr(obj, "__qualname__", None): return name;
-
-    name= getattr(obj, "__name__", None)
-    if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
-        prefix= f"{_nameOf(type(tgt))}."
-        if not name.startswith(prefix): name= prefix + name;
-    return name
+# def _nameOf(obj: Any) -> str:
+#     if name:= getattr(obj, "__qualname__", None): return name;
+#
+#     name= getattr(obj, "__name__", None)
+#     if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
+#         prefix= f"{_nameOf(type(tgt))}."
+#         if not name.startswith(prefix): name= prefix + name;
+#     return name
 
 def formatAsLine(obj: Any, delimiter: str= ",") -> str:
     if obj is None: return "~"
-    if inspect.isclass(obj): return _nameOf(obj) or str(obj)
+    if inspect.isclass(obj): return nameOf(obj) or str(obj)
     if callable(obj):
         sig= str(Try(inspect.signature, obj, onErr=lambda _: "(...)")).split("->", 1)[0].strip()
-        return f"{_nameOf(obj)}{sig}"
+        return f"{nameOf(obj)}{sig}"
     if isinstance(obj, CellType): return f"cell({formatAsLine(obj.cell_contents)})"
     if isinstance(obj, tuple): return f"({delimiter.join(map(formatAsLine, obj))}{',' * (len(obj) <= 1)})"
     if isinstance(obj, list): return f"[{delimiter.join(map(formatAsLine, obj))}]"

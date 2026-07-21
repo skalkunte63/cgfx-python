@@ -37,11 +37,9 @@ class Lazy[TResult]():
         m._result = Atomic[tuple[TResult]]()
         m._tls = m._ContextFactory[TResult](factory, defValue, onError or errors.Throw)
 
-        trace << f"[Note] Instance of {type(m)} constructed. (T= {TResult})"
-
 # TODO: fix this to the commented code when TResult is resolved for properties
     @property
-    def ResultType(m) -> type: return first(get_args(type(m))) # return TResult
+    def ResultType(m) -> type: return TResult
     """Returns the type or class of the result of the factory function."""
 
     @property

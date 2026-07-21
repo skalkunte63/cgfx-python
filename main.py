@@ -15,43 +15,28 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from cgfx.core import trace, types, Try, getMyCaller
 from cgfx.core.generics import generictype
 from cgfx.core.atomics import Atomic
-from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, get_args, getHierarchy, defaultOf
+from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, get_args, getHierarchy, defaultOf
 
 Attr = namedtuple("_Attr", "Name Type Value")
-
-trace << "[Warn ] Defining Test[T] class"
 
 @generictype
 class Test[T]:
     @generictype
     class _nested[T]:
-        def activate(m) -> T:
-            result= defaultOf[T]
-            trace << f"[Warn ] _nested[{T.__name__}].activate() -> {result}"
-            return result
+        def activate(m) -> T: return defaultOf[T]
 
-    def __init__(m):
-        m.myType= f"MyType: {T}"
+    def __init__(m): m.myType= f"MyType: {T}"
 
     def make(m) -> T:
-        trace << f"[Warn ] Test[{T.__name__}].make() called"
         nested_inst = m._nested[T]()
         return nested_inst.activate()
 
-trace << "[Warn ] Defining Test2[S] class"
-
 class Test2[S](Test[S]):
-    def __init__(m):
-        super().__init__()
+    def __init__(m): super().__init__()
 
     @property
-    def ItemType(m) -> str:
-        return S.__name__
-
-    def create(m):
-        return m.make()
-
-trace << "[Warn ] Test2[S] class DEFINED"
+    def ItemType(m) -> str: return S.__qualname__
+    def create(m): return m.make()
 
 class Sample[T]:
     def __init__(self, value: T):
@@ -74,71 +59,13 @@ def generic_func(f):
 def cheek(T: type, x: object):
     return x if isinstance(x, T) else None
 
-def rebase_type(original_cls, new_base):
-    """
-    Returns a new type with the same name and methods as original_cls,
-    but inheriting from new_base instead of original_cls's current bases.
-    """
-    # Extract the original class's namespace
-    # We exclude attributes that are automatically managed by Python for the original class
-    excluded = {
-        '__dict__', '__weakref__', '__module__', '__doc__',
-        '__abstractmethods__', '_abc_impl', '__slots__'
-    }
+class Outer:
+    class Inner:
+        class Deepest: pass
 
-    namespace = {
-        name: value
-        for name, value in original_cls.__dict__.items()
-        if name not in excluded
-    }
 
-    # Ensure the module name is preserved
-    namespace['__module__'] = original_cls.__module__
-
-    # Create the new class dynamically
-    # Use types.new_class to handle metaclass resolution correctly if new_base has one
-    import types as py_types
-    new_cls = py_types.new_class(
-        original_cls.__name__,
-        (new_base,),
-        exec_body=lambda ns: ns.update(namespace)
-    )
-
-    # Fix super() by updating __class__ closure cell if it exists
-    for attr in new_cls.__dict__.values():
-        if isinstance(attr, py_types.FunctionType):
-            if attr.__closure__:
-                for cell in attr.__closure__:
-                    if cell.cell_contents is original_cls:
-                        # cell_contents is read-only in some versions, 
-                        # but we can use ctypes or just accept it might be tricky.
-                        # Actually, in modern Python (3.7+) we can't easily change cell_contents.
-                        # The better way is to recreate the function with a new closure.
-                        new_closure = []
-                        for c in attr.__closure__:
-                            if c.cell_contents is original_cls:
-                                # Create a new cell
-                                def make_cell(val):
-                                    return (lambda: val).__closure__[0]
-                                new_closure.append(make_cell(new_cls))
-                            else:
-                                new_closure.append(c)
-                        
-                        new_func = py_types.FunctionType(
-                            attr.__code__,
-                            attr.__globals__,
-                            attr.__name__,
-                            attr.__defaults__,
-                            tuple(new_closure)
-                        )
-                        new_func.__kwdefaults__ = attr.__kwdefaults__
-                        new_func.__annotations__ = attr.__annotations__
-                        new_func.__doc__ = attr.__doc__
-                        new_func.__module__ = attr.__module__
-                        setattr(new_cls, attr.__name__, new_func)
-                        break
-
-    return new_cls
+    def getInner(self):
+        return self.Inner()
 
 # noinspection PyStatementEffect
 class MainShell(CommandShell):
@@ -190,7 +117,6 @@ class MainShell(CommandShell):
         cout << format_as_table(type_cache)
 
     def testCmd(self, args: CmdArgs):
-        from cgfx.strings.strings import _nameOf
         # ttt= Test[complex]()
         # res = ttt.make()
         # cout << f"Make result: {res} (type: {typing.get_args(type(ttt))})"
@@ -209,7 +135,7 @@ class MainShell(CommandShell):
         obj= Test2[complex]()
 
         cout << dumpObj(obj)
-        cout << f"Meta: {getMetaclass(obj)}; Bases: {getHierarchy(obj)}; Interfaces: {getInterfaces(obj)}"
+        cout << f"Meta: {getMetaclass(obj)}; Bases: {formatAsLine(getHierarchy(obj), " <- ")}; Interfaces: {getInterfaces(obj)}"
 
         child= obj.create()
         cout << dumpObj(child)
@@ -258,30 +184,6 @@ class MainShell(CommandShell):
         val= cheek[object]("Sunil")
         cout << f"Projected value: {val} (type: {type(val)})"
 
-    def rebaseCmd(self, args: CmdArgs):
-        class Sub(str):
-            def __init__(self, value):
-                super().__init__()
-                # Ensure we can access a method of the base type
-                # For str/ustr, casefold() is a good candidate
-                self.initial_folded = self.casefold()
-
-            def shout(self):
-                return self.upper() + "!"
-
-        NewSub = rebase_type(Sub, ustr)
-        instance = NewSub("hello")
-        
-        cout << f"Original class: {Sub.__name__}({Sub.__bases__[0].__name__})"
-        cout << f"Rebased class: {NewSub.__name__}({NewSub.__bases__[0].__name__})"
-        cout << f"Instance: {instance} (type: {type(instance)})"
-        cout << f"Initial folded (from __init__): {instance.initial_folded}"
-        cout << f"Is instance of ustr: {isinstance(instance, ustr)}"
-        cout << f"Shout result: {instance.shout()}"
-        
-        # Verify case-insensitivity from ustr
-        cout << f"Instance == 'HELLO': {instance == 'HELLO'}"
-
     def stackCmd(self, args: CmdArgs):
         # import inspect
         # stack= inspect.stack()
@@ -327,7 +229,7 @@ class MainShell(CommandShell):
         cout << format_as_table(m.classify(eval(name)))
 
     def attributesCmd(m, args: CmdArgs):
-        from cgfx.strings.strings import _nameOf, formatAsLine as fmt
+        from cgfx.strings.strings import formatAsLine as fmt
         name= args.Positional[0] if args.Positional else "ustr"
         if name in sys.modules: exec(f"from {name} import *")
 
