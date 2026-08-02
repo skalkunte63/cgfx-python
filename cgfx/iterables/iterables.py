@@ -20,9 +20,14 @@ def distinct[T](items: Iterable[T]) -> Iterable[T]:
         yield item
 
 def flatmap[T](*args: T | Iterable[T]) -> Iterable[T]:
-    """Generates a sequence of T from a variable number of positional arguments of type T or Iterable[T]."""
+    """
+    Generates a sequence of T from a variable number of positional arguments of type T or Iterable[T].
+
+    NOTE: None elements are ignored and omitted, and no attempt is made to force all elements to be of the same type (T).
+    """
     for arg in args:
         match arg:
+            case None: pass
             case str() | bytes(): yield arg
             case _ if isinstance(arg, Iterable): yield from arg
             case _: yield arg

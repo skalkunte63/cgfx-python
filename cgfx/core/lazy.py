@@ -4,11 +4,11 @@ import inspect
 from . import errors, types
 from .generics import generictype
 
-from cgfx.iterables import *
+from ..iterables import *
 from .thread_local import ThreadLocal
-from .core import Try, trace
+from .core import Try
 from .atomics import Atomic
-from .types import get_args
+from .types import defaultOf
 
 @generictype
 class Lazy[TResult]():
@@ -35,9 +35,8 @@ class Lazy[TResult]():
         if hasattr(m, '_result'): return
 
         m._result = Atomic[tuple[TResult]]()
-        m._tls = m._ContextFactory[TResult](factory, defValue, onError or errors.Throw)
+        m._tls = m._ContextFactory(factory, defValue, onError or errors.Throw)
 
-# TODO: fix this to the commented code when TResult is resolved for properties
     @property
     def ResultType(m) -> type: return TResult
     """Returns the type or class of the result of the factory function."""
@@ -64,29 +63,27 @@ class Lazy[TResult]():
         bound_args.apply_defaults()
         return tuple(list(bound_args.arguments.values())[1:])
 
-    @generictype
-    class _ContextFactory[T](Callable[[], tuple[T] | None]):
+    class _ContextFactory(Callable[[], tuple[TResult] | None]):
         __slots__ = ("_onErr", "_factory", "_defvalue", "_busy")
 
-        def __init__(m, factory: Callable[[], T | None], defValue: T | None, on_error: Callable[[Exception], Any] | None = None):
+        def __init__(m, factory: Callable[[], TResult | None], defValue: TResult | None, on_error: Callable[[Exception], Any] | None = None):
+            super().__init__()
             m._onErr = on_error
             m._factory = factory
-            m._defvalue = (defValue,)
+            m._defvalue = (defValue,) #(defValue or defaultOf[TResult](),) #TODO: Fails when T is ustr as it uses Lazy
             m._busy= ThreadLocal[bool](lambda: False)
 
         @property
-        def default(m) -> tuple[T]: return m._defvalue
+        def default(m) -> tuple[TResult]: return m._defvalue
 
         @property
         def _isRecursive(m) -> bool: return m._busy.value
 
-        def _eval(m) -> tuple[T] | None:
+        def _eval(m) -> tuple[TResult] | None:
             if m._isRecursive: return None # Means no value was successfully computed (as opposed to (None,))
-            #TODO: Why does the following cause a recursion when T is ustr which uses Lazy for Empty?
-            #trace << f"My default is: {types.default_of(m.T)}"
             with m: return (m._factory(),)
 
-        def __call__(m) -> tuple[T] | None: return Try(m._eval, onErr=lambda e: (m._onErr(e), None)[1])
+        def __call__(m) -> tuple[TResult] | None: return Try(m._eval, onErr=lambda e: (m._onErr(e), None)[1])
         def __enter__(m): m._busy.value= True; return m
         def __exit__(m, exc_type: Exception | None, exc_val, exc_tb): m._busy.value= False; return False
 

@@ -49,25 +49,25 @@ def test_as_type():
 def test_default_of():
     from cgfx.core.types import defaultOf
     from cgfx.core.ustr import ustr
-    assert defaultOf[int] == 0
-    assert defaultOf[str] == ""
-    assert defaultOf[ustr] is ustr.Empty
-    assert defaultOf[bool] is False
-    assert defaultOf[float] == 0.0
-    assert defaultOf[list] == []
-    assert defaultOf[dict] == {}
-    assert defaultOf[set] == set()
-    assert defaultOf[tuple] == ()
-    assert defaultOf[object] is None
+    assert defaultOf[int]() == 0
+    assert defaultOf[str]() == ""
+    assert defaultOf[ustr]() is ustr.Empty
+    assert defaultOf[bool]() is False
+    assert defaultOf[float]() == 0.0
+    assert defaultOf[list]() == []
+    assert defaultOf[dict]() == {}
+    assert defaultOf[set]() == set()
+    assert defaultOf[tuple]() == ()
+    assert defaultOf[object]() is None
     class MyClass: pass
-    assert defaultOf[MyClass] is None
+    assert defaultOf[MyClass]() is None
 
     class CustomDefault:
         @classmethod
         def __default_of__(cls): return cls(42)
         def __init__(self, val): self.val = val
     
-    default_instance = defaultOf[CustomDefault]
+    default_instance = defaultOf[CustomDefault]()
     assert isinstance(default_instance, CustomDefault)
     assert default_instance.val == 42
 

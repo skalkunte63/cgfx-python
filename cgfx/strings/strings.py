@@ -1,14 +1,15 @@
-from collections import namedtuple
-from typing import Iterable, Any, Callable, List
 import sys
 import inspect
-from types import CellType
+from collections import namedtuple
+from typing import Iterable, Any, Callable, List
 
-from ..core.types import Try, getMemberValues, asType, getMetaclass, getInterfaces, getHierarchy, nameOf
+from ..core.types import Try, getMemberValues, nameOf, defaultOf
 
 NoMore = object() #TODO: Till NoMore is define at a more primitive level in core
 
 def dumpObj(obj: object) -> str:
+    from ..core.types import asType, getMetaclass, getInterfaces, getHierarchy
+
     fmt= formatAsLine
     _Attr = namedtuple("_Attr", "Name Type Value")
 
@@ -125,25 +126,21 @@ def _trim_with_ellipses(s: str, max_len: int) -> str:
     if max_len < 6: return s[:max_len]
     return s[:max_len - 3] + "..."
 
-# TODO: Move this to a different general module (types?)
-# def _nameOf(obj: Any) -> str:
-#     if name:= getattr(obj, "__qualname__", None): return name;
-#
-#     name= getattr(obj, "__name__", None)
-#     if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
-#         prefix= f"{_nameOf(type(tgt))}."
-#         if not name.startswith(prefix): name= prefix + name;
-#     return name
+# Special types captured implicitly to minimize import dependencies on modules just to reference types
+genericalias= type(list[int])
+cell= type(defaultOf[int].__closure__[0])
+typevar= type(defaultOf.__type_params__[0])
 
 def formatAsLine(obj: Any, delimiter: str= ",") -> str:
-    if obj is None: return "~"
-    if inspect.isclass(obj): return nameOf(obj) or str(obj)
-    if callable(obj):
-        sig= str(Try(inspect.signature, obj, onErr=lambda _: "(...)")).split("->", 1)[0].strip()
-        return f"{nameOf(obj)}{sig}"
-    if isinstance(obj, CellType): return f"cell({formatAsLine(obj.cell_contents)})"
-    if isinstance(obj, tuple): return f"({delimiter.join(map(formatAsLine, obj))}{',' * (len(obj) <= 1)})"
-    if isinstance(obj, list): return f"[{delimiter.join(map(formatAsLine, obj))}]"
-    if isinstance(obj, (set, range)): return delimiter.join(map(formatAsLine, obj))
+    match obj:
+        case None: return "~"
+        case genericalias(): return f"{formatAsLine(obj.__origin__)}[{','.join(map(formatAsLine, obj.__args__))}]"
+        case typevar(): return repr(obj).strip('~')
+        case type(): return nameOf(obj) or repr(obj)
+        case cell(): return f"cell({formatAsLine(obj.cell_contents)})"
+        case tuple(): return f"({delimiter.join(map(formatAsLine, obj))}{',' * (len(obj) <= 1)})"
+        case list(): return f"[{delimiter.join(map(formatAsLine, obj))}]"
+        case set() | range(): return delimiter.join(map(formatAsLine, obj))
+        case _ if callable(obj): return nameOf(obj) + str(Try(inspect.signature, obj, onErr=lambda _: "(...)")).split("->", 1)[0].strip()
 
     return str(obj)

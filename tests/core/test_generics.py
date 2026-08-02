@@ -1,7 +1,7 @@
 import unittest
 from typing import TypeVar, Generic
-from cgfx.core.generics import generictype, type_cache
-from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, get_args, getHierarchy
+from cgfx.core.generics import generictype, type_cache, get_args
+from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
 from cgfx.strings import formatAsLine as fmt, format_as_table
 from cgfx.core import trace
 
@@ -19,7 +19,7 @@ class SimpleGeneric[T]:
         return isinstance(val, T)
     
     def get_default(self):
-        return defaultOf[T]
+        return defaultOf[T]()
 
 
 @generictype
@@ -57,7 +57,7 @@ class DerivedGeneric[S](BaseGeneric[S]):
 class Test[T]:
     @generictype
     class _nested[T]:
-        def activate(m) -> T: return defaultOf[T]
+        def activate(m) -> T: return defaultOf[T]()
 
     def __init__(m): m.myType= f"MyType: {T}"
 
@@ -135,6 +135,8 @@ class TestGenerics(unittest.TestCase):
         #from core import trace
         #from core.generics import type_cache
         #from strings import format_as_table
+        from cgfx.core.generics import _isUnrealizedGeneric as isUnrealizedGeneric
+        self.assertTrue(all(not isUnrealizedGeneric(v) for k,v in type_cache.items()), "All cached generic types should be realized")
         trace << format_as_table(type_cache)
 
     def test_inheritance_realization(self):
@@ -145,6 +147,106 @@ class TestGenerics(unittest.TestCase):
         # Standard Generic[S] has __class_getitem__ but it doesn't call realizeGeneric.
         pass
 
+    def test_any_unsupported(self):
+        @generictype
+        class Simple[T]: pass
+        from typing import Any
+        with self.assertRaisesRegex(TypeError, "should not have 'Any' type arguments"):
+            Simple[Any] # type: ignore
+
+    def test_wrong_arg_count(self):
+        @generictype
+        class Simple[T]: pass
+        from cgfx.core.generics import realizeGeneric
+        with self.assertRaisesRegex(TypeError, "should have 1 type arguments"):
+            realizeGeneric(Simple, (int, str))
+
+    def test_already_realized(self):
+        @generictype
+        class Simple[T]: pass
+        realized = Simple[int]
+        from cgfx.core.generics import realizeGeneric
+        with self.assertRaisesRegex(TypeError, "is already realized or not supported"):
+            realizeGeneric(realized, int)
+
+    def test_deeply_nested_realization(self):
+        @generictype
+        class Outer[T]:
+            @generictype
+            class Mid[U]:
+                def get_types(self):
+                    return T, U
+
+        o_int = Outer[int]
+        m_str = o_int.Mid[str]
+        
+        inst = m_str()
+        self.assertEqual(inst.get_types(), (int, str))
+
+    def test_class_and_static_methods_amendment(self):
+        @generictype
+        class MemberTest[T]:
+            @classmethod
+            def create_t(cls):
+                return T()
+            
+            @staticmethod
+            def is_t(val):
+                return isinstance(val, T) # type: ignore
+
+        realized = MemberTest[list]
+        self.assertEqual(realized.create_t(), [])
+        self.assertTrue(realized.is_t([1, 2]))
+        self.assertFalse(realized.is_t(1))
+
+    def test_multi_level_inheritance_chains(self):
+        @generictype
+        class Base[T]:
+            def get_t(self): return T
+
+        @generictype
+        class Mid[U](Base[U]):
+            def get_u(self): return U
+
+        @generictype
+        class Derived[V](Mid[V]):
+            def get_v(self): return V
+
+        realized = Derived[int]
+        inst = realized()
+        self.assertEqual(inst.get_t(), int)
+        self.assertEqual(inst.get_u(), int)
+        self.assertEqual(inst.get_v(), int)
+
+    def test_realized_base_inheritance(self):
+        @generictype
+        class Base[T]:
+            def get_t(self): return T
+
+        @generictype
+        class PartialMid[U](Base[int]):
+            def get_u(self): return U
+
+        from cgfx.core.generics import _isUnrealizedGeneric
+        self.assertTrue(_isUnrealizedGeneric(PartialMid))
+        
+        # Now try to realize it fully
+        realized = PartialMid[str]
+        inst = realized()
+        self.assertEqual(inst.get_t(), int)
+        self.assertEqual(inst.get_u(), str)
+
+    def test_project_as_pattern(self):
+        # From main.py
+        class projectAs[T]:
+            def __class_getitem__(cls, item):
+                _T= get_args(super().__class_getitem__(item))[0]
+                return lambda x: x if isinstance(x, _T) else None
+        
+        projector = projectAs[int]
+        self.assertEqual(projector(5), 5)
+        self.assertIsNone(projector("5"))
+
 @generictype
 class DerivedGenericDecorated[S](BaseGeneric[S]):
     def derived_method(self):
@@ -154,7 +256,7 @@ class TestGenericsInheritance(unittest.TestCase):
     def test_inheritance_closure_amendment(self):
         inst = DerivedGenericDecorated[complex]()
         self.assertEqual(inst.base_method(), complex)
-        # self.assertEqual(inst.derived_method(), complex)
+        self.assertEqual(inst.derived_method(), complex)
         self.assertEqual(type(inst).__name__, "DerivedGenericDecorated[complex]")
 
     def test_expected_class_member_support(self):
@@ -177,7 +279,7 @@ class TestGenericsInheritance(unittest.TestCase):
         self.assertEqual(inst.type_prop, int)
         
         # Class attribute check
-        # self.assertIs(realized.TYPE, int)
+        # self.assertEqual(realized.TYPE, int)
         pass
 
 if __name__ == "__main__":

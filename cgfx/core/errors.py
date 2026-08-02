@@ -26,7 +26,11 @@ class errors:
         """
         inner= inspect.getinnerframes(err.__traceback__); inner.reverse()
         frames = inner + getattr(err, "__caller_stack__", [])
-        return f"{type(err).__name__}: {err}\n{indent(formatStack(frames), "  at ")}"
+        str= f"{type(err).__name__}: {err}\n{indent(formatStack(frames), "  at ")}\n"
+
+        if getattr(err, "__cause__", None): str += indent(f"\nCaused by: {errors.format(err.__cause__)}", "    ")
+
+        return str
 
 
 

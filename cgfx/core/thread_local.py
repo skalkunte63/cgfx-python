@@ -24,7 +24,7 @@ class ThreadLocal[T]():
                         callable returning None.
         """
         # TODO: the default factory should ideally return default(T), a 'zero' value for the type T
-        m._default: Callable[[], T] = default or (lambda: defaultOf[T])
+        m._default: Callable[[], T] = default or defaultOf[T]
         m._local = threading.local()
 
     def swap(m, val: T) -> T | None:

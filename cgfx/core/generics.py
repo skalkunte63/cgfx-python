@@ -1,92 +1,100 @@
-import itertools
+import sys
+import re
 import types
-from abc import ABCMeta
-from collections.abc import Callable
+import typing
+from ctypes import ArgumentError
+from functools import reduce
+from types import GenericAlias
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, TypeVar, Generic
+from builtins import isinstance as istype
 
-from . import trace, errors
-from .types import get_args, isBuiltin, asType, getBases, getHierarchy
-from ..iterables import unique, distinct, flatmap, first
-from ..strings import formatAsLine as fmt, dumpObj, format_as_table
+from . import trace, Try
+from ..iterables import flatmap, first, unique
+from ..strings import formatAsLine as fmt
+
+#TODO: Add support for more generic type parameters like: Ellipsis, TypeVarTuple, etc.
+#TODO: Add type parameter default support, possible covariance and contravariance.
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
-#TODO: Nested generics should implicitly be parameterized by their outer type mapping at realization time
-
 def generictype(cls):
     """A decorator applied to a generic class to enable strong-typed realization."""
+    if not _isParameterizedType(cls): raise TypeError(f"{fmt(cls)} is not a generic type, '@generictype' is not applicable")
+
+    #TODO: Arrange a default __new__ so instantiating an unrealized generic either throws, or maps type args to 'object'
     setattr(cls, "__class_getitem__", classmethod(realizeGeneric))
     if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
     return cls
+
+def get_args(cls: type) -> tuple[type, ...]:
+    return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
 
 def get_params(cls: type) -> tuple[TypeVar, ...]:
     return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
 
 def realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | None = None):
-    if cls is Generic or not issubclass(cls, Generic) or not get_params(cls): raise TypeError(f"{cls.__name__} is not a supported generic type")
+    from .types import getOuterClass, enumOuterClasses, typename
+    if not _isUnrealizedGeneric(cls): raise TypeError(f"{cls.__name__} is already realized or not supported")
 
-    assert _isUnrealizedGeneric(cls), f"{cls.__name__} is already realized or is not generic"
+    def realizeBase(base: type) -> type: return realizeGeneric(base, mapping) if _isUnrealizedGeneric(base) else base
 
-    def nameOf(t: type) -> str:
-        return t.__name__ if isBuiltin(t) else f"{t.__module__}.{t.__name__}"
-
+    mapping= _TypeMapping(cls).resolveArgs(args) # NOTE: 'args' should match the spec: _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
     cls= _get_generic_origin(cls)
-
-    mapping= _TypeMapping(cls, args)
     typeKey= (cls, mapping.args, outerType)
 
-    if mapping.isRealized and (res := type_cache.get(typeKey, None)): return res
+    if res := type_cache.get(typeKey, None): return res
 
-    trace << f"<Begin> Realizing {cls.__name__}[{fmt(get_params(cls)).strip("(),")}] (mapping: {fmt(mapping.params)} -> {fmt(mapping.args)}; outer: {fmt(outerType)})"
+    trace << f"<Begin> Realizing {cls.__name__}{mapping}; (outer: {fmt(outerType)})"
 
-    baseCls= cls
-    if mapping.isRealized:
-        realized_bases= tuple(_realizeBase(b, mapping) for b in getBases(cls))
-        baseCls= _rebaseType(cls, realized_bases)
+    argNames= ",".join(map(typename, mapping.args))
+    name= f"{cls.__name__}[{argNames}]"
+    qname = f"{outerType.__qualname__}.{name}" if outerType else cls.__qualname__ + f"[{argNames}]"
+    __args__= unique(mapping.args) or mapping.args
+    traits= dict(__qualname__= qname, __slots__= (), __module__= cls.__module__, __origin__= cls, __orig_class__= __args__, __args__= __args__, __type_params__= mapping.params)
 
-    name= f"{cls.__name__}[{ ",".join(map(nameOf, mapping.args)) }]"
-    traits= {"__slots__": (), "__module__": cls.__module__, "__origin__": cls, "__orig_class__": args, "__args__": args, "__type_params__": mapping.params }
-    if cls.__qualname__ != cls.__name__: traits["__qualname__"]= f"{cls.__qualname__}[{ ",".join(map(nameOf, mapping.args)) }]"
+    baseCls= _remakeType(cls, mapBase= realizeBase) if mapping.isRealized else cls
     new_cls = types.new_class(name, (baseCls,), exec_body=lambda ns: ns.update(traits))
 
     if not _isUnrealizedGeneric(new_cls):
-        # Amend closures with all parameters in the hierarchy
-        pairs = list(zip(mapping.params, mapping.args))
-        if outerType:
-            outer_mapping = _TypeMapping(outerType)
-            pairs.extend(zip(outer_mapping.params, outer_mapping.args))
-        _amendClosures(new_cls, *pairs)
-        type_cache[typeKey] = new_cls
+        if outerType:= outerType or getOuterClass(cls):
+            outerTypes= filter(_isParameterizedType, (outerType, *enumOuterClasses(outerType)))
+            mapping= reduce(lambda m, ot:m.extend(_TypeMapping(ot)), outerTypes, mapping)
 
-    trace << f"<End> Realized {cls.__name__}[{fmt(mapping.params).strip("(),")}] -> {fmt(new_cls)}"
+        type_cache[typeKey] = _amendClosures(new_cls, baseCls, mapping)
+        #TODO: Remove this in favor of parsing the type name or evaluating it
+        if module := sys.modules.get(cls.__module__): setattr(module, new_cls.__qualname__, new_cls) # To support cgfx.core.types.getOuterClass()
 
-    # Wrap nested generics in _NestedType
-    # We look at the origin class (cls) to find nested generics it might have defined
-    for name, attr in cls.__dict__.items():
-        if isinstance(attr, type) and issubclass(attr, Generic) and _isUnrealizedGeneric(attr):
-            setattr(new_cls, name, _NestedType(attr, new_cls))
+    trace << f"<End> Realized {fmt(new_cls)}"
 
     return new_cls
 
-def _realizeBase(base: type, subTypeMap: _TypeMapping) -> type:
-    return realizeGeneric(base, _TypeMapping(base).resolveArgs(subTypeMap).args) if _isUnrealizedGeneric(base) else base
+def _amendClosures(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> type:
+    for name, v in _editMembers(new_cls, srcCls, mappings): setattr(new_cls, name, v)
+    return new_cls
 
-#TODO: Arrange to use this once per realized type (currently used twice)
-def _amendClosures(new_cls: type, *pairs: tuple[TypeVar|type, type], allowClone: bool= False) -> None:
-    from types import FunctionType as function
+def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> Iterable[tuple[str, Any]]:
+    from types import FunctionType as function, CellType
 
-    def make_cell(val): return (lambda: val).__closure__[0]
-    def _areSame(a, b):
-        return a is b or (isinstance(a, TypeVar) and isinstance(b, TypeVar) and a.__name__ == b.__name__)
+    def amendCell(cell: CellType) -> CellType:
+        from .types import typename
+        def toCell(val): return (lambda: val).__closure__[0]
+        def _areSame(a, b): return a is b or (istype(a, TypeVar) and istype(b, TypeVar) and a.__name__ == b.__name__)
 
-    def map_cell(cell: types.CellType):
         data = cell.cell_contents
-        return first(make_cell(new) for old, new in pairs if _areSame(data, old)) or cell
+        if not (new_cell:= first(toCell(new) for old, new in mappings if _areSame(data, old))): return cell
 
-    def tryamend(func):
-        if not isinstance(func, types.FunctionType) or not func.__closure__: return func
+        if _areSame(new_cell.cell_contents, data) and istype(new_cell.cell_contents, TypeVar):
+            raise TypeError(f"Unresolved reference to generic parameter '{typename(data)}'")
 
-        new_closure = tuple(map(map_cell, func.__closure__))
+        return new_cell
+
+    def amendFn(func: function) -> function:
+        if not istype(func, function) or not func.__closure__: return func
+
+        def onErr(err: Exception): raise TypeError(f"Error realizing function '{fmt(func)}'") from err
+
+        new_closure = Try(lambda: tuple(map(amendCell, func.__closure__)), onErr= onErr)
         if new_closure == func.__closure__: return func
 
         new_func = types.FunctionType(func.__code__, func.__globals__, func.__name__, func.__defaults__, new_closure, func.__kwdefaults__)
@@ -95,88 +103,77 @@ def _amendClosures(new_cls: type, *pairs: tuple[TypeVar|type, type], allowClone:
         new_func.__doc__ = func.__doc__
         return new_func
 
-    def amendObj(funcs: tuple[function, ...], build_new_f: Callable[..., Any]):
-        new_f = tuple(map(tryamend, funcs))
-        return build_new_f(*new_f) if new_f != funcs else None
+    def amendFns(*funcs: function, factory: Callable[..., Any]= None):
+        factory= factory or (lambda *args: unique(args))
+        amended = tuple(map(amendFn, funcs))
+        return factory(*amended) if amended != funcs else None
 
-    def getMembers(cls: type, exclude: Callable[[str], bool] = None) -> dict[str, Any]:
-        members= dict()
-        included= (lambda s: not exclude(s)) if exclude else True
-        mro= tuple(itertools.takewhile(lambda t: t not in (Generic, object), cls.__mro__))
+    def amendMember(mbr):
+        match mbr:
+            case function(): return amendFns(mbr)
+            case classmethod(): return amendFns(mbr.__func__, factory= classmethod)
+            case staticmethod(): return amendFns(mbr.__func__, factory= staticmethod)
+            case property(): return amendFns(mbr.fget, mbr.fset, mbr.fdel, factory= property)
+            case _NestedType() as nested: return _NestedType(nested, new_cls)
+            case type() if _isUnrealizedGeneric(mbr): return _NestedType(mbr, new_cls)
+            case type() if not _isParameterizedType(mbr): return _remakeType(mbr, mappings= mappings, defaults= {"__qualname__": new_cls.__qualname__ + "." + mbr.__name__})
+            case _: return mbr
 
-        for name in filter(included , dir(cls)):
-            attr = first(t.__dict__[name] for t in mro if name in t.__dict__)
-            if attr is not None: members[name] = attr
+    def membersOf(cls: type, select: Callable[[str], bool] = None) -> Iterable[tuple[str, Any]]:
+        included= select or (lambda s: True)
+        for name in filter(included, cls.__dict__): yield name, cls.__dict__[name]
 
-        return members
+    amendableNames = r"^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$"
+    srcCls= srcCls or new_cls
 
-    includes= ("__call__","__eq__","__format__","__ge__","__gt__","__init__","__le__","__lt__","__ne__","__repr__","__slots__","__str__")
-    members= getMembers(new_cls, lambda name: name.startswith("__") and name not in includes)
-    changes= {}
+    if new_cls is not srcCls: mappings = [(srcCls, new_cls), *(mappings or [])]
+    if not mappings: return
 
-    # Handle all attributes, including inherited ones that need amendment
-    # We must not modify bases, so we create local copies in new_cls
-    for mbrName, member in members.items():
-        match (new_mbr := member):
-            case function(): new_mbr = tryamend(member)
-            case classmethod(): new_mbr = amendObj((member.__func__,), classmethod)
-            case staticmethod(): new_mbr = amendObj((member.__func__,), staticmethod)
-            case property(): new_mbr = amendObj((member.fget, member.fset, member.fdel), property)
-            case type(): new_mbr= _amendClosures(member, *pairs, allowClone= True)
-            case _: trace << f"[Trace] Unhandled attribute type: {type(member)} -> {mbrName} = {member}"
+    for mbrName, mbr in membersOf(srcCls, lambda name: bool(re.match(amendableNames, name))):
+        if (newMbr:= amendMember(mbr)) and newMbr is not mbr: yield mbrName, newMbr
 
-        if new_mbr and new_mbr is not member:
-            changes[mbrName] = new_mbr
 
-    if changes:
-        trace << f"[TYPES] {"Cloning" if allowClone else "Amending"} {new_cls.__name__} with:\n{format_as_table(changes)}"
+def _remakeType(cls: type, overrides: dict[str, Any] = None, mapBase: Callable[[type],type]= None, mappings: Iterable[tuple[TypeVar | type, type]]= None, *, defaults: dict= None) -> type:
+    """Remake a type with the given overrides and base mapping."""
 
-        if allowClone: return _cloneType(new_cls, overrides= changes)
+    bases= (*map(mapBase or (lambda b: b), cls.__bases__),)
+    if not (bases != cls.__bases__ or overrides or first(_editMembers(cls, mappings=mappings))):
+        return cls # Clone would be identical to cls so return it unchanged
 
-        for name, val in changes.items(): setattr(new_cls, name, val)
+    trace << f"[Note] Remaking {fmt(cls)} with bases {fmt(bases)} and overrides {fmt(overrides)} and mappings {fmt(mappings)}"
 
-    if not changes: trace << f"[Warn ] No changes to {new_cls.__name__}"
-
-    return new_cls
-
-def _cloneType(cls: type, bases: tuple[type]|None= None, overrides: dict[str, Any] = None) -> type:
     attrs= cls.__dict__
     excluded = {'__dict__', '__weakref__', '__module__', '__doc__', '__abstractmethods__', '_abc_impl'}
-    excluded.update(flatmap(attrs.get("__slots__", ())))
+    excluded.update(flatmap(attrs.get("__slots__", ()))) # slot member descriptors need not be copied
 
-    namespace = overrides or {}
-    namespace.update({k: v for k, v in attrs.items() if k not in namespace and k not in excluded})
-    if cls.__qualname__ != cls.__name__: namespace["__qualname__"] = cls.__qualname__
-    namespace['__module__'] = cls.__module__  # Ensure the module name is preserved
+    traits= dict(filter(lambda kv: kv[0] not in excluded, attrs.items()))
+    if cls.__qualname__ != cls.__name__: traits["__qualname__"] = cls.__qualname__
+    traits.update(defaults or {})
+    traits.update(overrides or {})
+    traits['__module__'] = cls.__module__  # Ensure the module name is preserved
 
-    return types.new_class(cls.__name__, bases or cls.__bases__, exec_body=lambda ns: ns.update(namespace))
-
-
-def _rebaseType(cls: type, new_bases: tuple[type]) -> type:
-    """
-    Returns a new type with the same name and methods as cls`that inherits from new_bases
-
-    NOTE: hidden references to the old base are automatically adjusted
-    """
-
-    if {*getBases(cls)} == {*new_bases}: return cls
-
-    new_cls= _cloneType(cls, new_bases)
-    _amendClosures(new_cls, (cls, new_cls))
-    
-    trace << f"[Note] Rebased {cls.__name__}{fmt(getBases(cls))} -> {fmt(new_cls)}{fmt(getBases(new_cls))}\n{dumpObj(new_cls)}"
-
-    return new_cls
+    new_cls= types.new_class(cls.__name__, bases, exec_body=lambda ns: ns.update(traits))
+    return _amendClosures(new_cls, cls, mappings)
 
 def _get_generic_origin(cls: type) -> type | None:
-    clsdict= cls.__mro__[0].__dict__
-    return clsdict["__origin__"] if "__origin__" in clsdict else cls
+    """Returns the unrealized version of a generic type (effectively the generic type definition)."""
+    return cls.__dict__.get("__origin__", cls)
+
+def _isParameterizedType(cls: type) -> bool:
+    """Returns True if cls is a generic type (subclass of Generic) that accepts one or more explicit type arguments."""
+    return not istype(cls, (Generic, GenericAlias)) and issubclass(cls, Generic) and "__type_params__" in cls.__dict__
 
 def _isUnrealizedGeneric(cls: type) -> bool:
-    if cls is Generic or not issubclass(cls, Generic): return False
-    return not (args:= get_args(cls)) or any(isinstance(a, TypeVar) for a in args)
+    """Returns True if cls is a generic type definition, i.e., a parameterized type (subclass of Generic) that has not yet been realized."""
+    if not _isParameterizedType(cls): return False
+    return not (args:= get_args(cls)) or any((istype(a, TypeVar) or _isUnrealizedGeneric(a)) for a in args)
 
-class _TypeMapping:
+
+class _TypeMapping(Iterable[tuple[TypeVar, type]]):
+    type MappingType= _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
+
+    __slots__ = ("_params", "_args", "__weakref__")
+    __match_args__ = ("params", "args")
 
     @property
     def params(m) -> tuple[TypeVar, ...]: return m._params
@@ -185,48 +182,56 @@ class _TypeMapping:
     def args(m) -> tuple[type|TypeVar, ...]: return m._args
 
     @property
-    def isRealized(m) -> bool: return not any(isinstance(t, TypeVar) for t in m._args)
+    def isRealized(m) -> bool: return not any(istype(t, TypeVar) for t in m._args)
 
-    def resolveArgs(m, mapping: _TypeMapping) -> _TypeMapping:
-        return _TypeMapping(m._cls, tuple(map(lambda t: mapping[t] or t, m._args)))
 
-    def __init__(m, cls: Generic, args: type | tuple[type, ...] = None):
-        m._cls= cls
-        m._params= get_params(cls)
-        m._args= tuple(flatmap(args or ())) or get_args(cls) or m._params
-        if len(m._args) != len(m._params): raise TypeError(f"{cls.__name__}[{m._params}] should have {len(m._params)} type arguments")
-        if any(filter(lambda t: t is Any, m._args)): raise TypeError(f"{cls.__name__}[{m._params}] should not have 'Any' type arguments")
+    def resolveArgs(m, mapping: MappingType) -> _TypeMapping:
+        """Returns a new _TypeMapping where any m.args that in this object that are TypeVars are looked up in mapping."""
+        match mapping:
+            case _TypeMapping(): return _TypeMapping(m._params, tuple(map(lambda t: mapping[t] or t, m._args)))
+            case type() | TypeVar(): return _TypeMapping(m._params, (*flatmap(mapping),))
+            case Iterable(): return _TypeMapping(m._params, (*flatmap(mapping),))
+            case _: raise ArgumentError(f"Invalid type argument: {fmt(mapping)}")
 
-    def __getitem__(m, key: TypeVar | str) -> Any:
-        k= asType(TypeVar, key).__name__ or key
-        return first(typ for T, typ in zip(m._params, m._args) if k == T.__name__)
+    def extend(m, mapping: _TypeMapping) -> _TypeMapping:
+        return _TypeMapping((*m._params, *mapping._params), (*m._args, *mapping._args))
+
+    def __init__(m, clsOrParams: Generic | Iterable[TypeVar] | None, args: type | TypeVar | Iterable[type|TypeVar] = None):
+        args= (*flatmap(args),)
+
+        match clsOrParams:
+            case type() as cls if _isParameterizedType(cls): m._params= get_params(cls); m._args= args or get_args(cls) or m._params
+            case Iterable() as typevars: m._params= (*flatmap(typevars),); m._args= args or m._params
+            case None: m._params= m._args= ()
+            case _: raise TypeError(f"Invalid type mapping: {clsOrParams}")
+
+        if len(m._args) != len(m._params): raise TypeError(f"[{m._params}] should have {len(m._params)} type arguments")
+        if any(filter(lambda t: t is Any, m._args)): raise TypeError(f"Generic arguments [{m._args}] should not have 'Any' type arguments")
+
+    def __getitem__(m, key: TypeVar | str) -> type|TypeVar:
+        k= key.__name__ if istype(key, TypeVar) else key
+        return first(typ for T, typ in m if k == T.__name__)
+
+    def __iter__(m) -> Iterator[tuple[TypeVar, type|TypeVar]]: return zip(m._params, m._args)
+    def __len__(m) -> int: return len(m._params)
+    def __str__(m) -> str: return f"[{fmt(m._params).strip('(,)')}] -> [{fmt(m._args).strip('(,)')}]"
+    def __repr__(m) -> str: return f"_TypeMapping({fmt(m._params)}, {fmt(m._args)})"
+
 
 class _NestedType:
-    def __init__(self, nested: type, enclosing: type):
-        self._nested = nested
-        self._enclosing = enclosing
+    """Descriptor for a nested generic type definition (an unrealized generic defined within a generic type definition)"""
+    __qualname__= "nested_type"
 
-    def __getattr__(self, name):
-        return getattr(self._nested, name)
+    def __init__(m, nested: type|_NestedType, enclosing: type):
+        m._nested = nested._nested if istype(nested, _NestedType) else nested
+        m._enclosing = enclosing
+        m.__name__= nested.__name__
+        m.__qualname__= f"{enclosing.__qualname__}.{nested.__name__}"
+        m.__module__= nested.__module__
 
-    def __getitem__(self, args):
-        return realizeGeneric(self._nested, args, self._enclosing)
+    def __dir__(m): return dir(m._nested)
+    def __getitem__(m, args): return realizeGeneric(m._nested, args, m._enclosing)
+    def __repr__(m): return f"_NestedType({m._nested.__qualname__}, enclosing={m._enclosing.__name__})"
+    def __getattribute__(m, name): return object.__getattribute__(m, name) if name in ("_nested", "_enclosing","__qualname__") else getattr(m._nested, name)
+    def __getattr__(m, name): return getattr(m._nested, name)
 
-    def __call__(self, *args, **kwargs):
-        return self._nested(*args, **kwargs)
-
-    def __repr__(self):
-        return f"NestedType({self._nested.__name__}, enclosing={self._enclosing.__name__})"
-
-# Obsolete metaclass to realize generic type instances as full types derived from the generic super class.
-class ___generic_subclass(ABCMeta):
-    def __getitem__(cls, typeArgs: type | tuple[type, ...]) -> type:
-        return realizeGeneric(cls, typeArgs)
-
-    # @classmethod
-    # def __prepare__(meta, name, bases, **kw) -> dict[str, Any]: return super().__prepare__(name, bases, **kw)
-    # def __new__(meta, name, bases, namespace, /, **kwargs): return super().__new__(meta, name, bases, namespace, **kwargs)
-    # def __init__(meta, *args, **kwargs): super().__init__(meta)
-    # def __init_subclass__(meta, **kwargs): super().__init_subclass__(kwargs)
-    # def __subclasscheck__(meta, subclass) -> bool: return super().__subclasscheck__(subclass)
-    # def __instancecheck__(meta, instance: Any) -> bool: return super().__instancecheck__(instance)

@@ -1,51 +1,74 @@
 import inspect
+from builtins import isinstance as istype
 from functools import reduce
-from types import MemberDescriptorType, FunctionType, CodeType
+from types import MemberDescriptorType, FunctionType, CodeType, GenericAlias
 from collections.abc import Iterable
-from typing import Callable, Any, get_type_hints, Annotated, get_origin
+from typing import Callable, get_type_hints, Annotated, get_origin, Generator, Any, TypeVar
 import typing
 import annotationlib
 import sys
 
-from ..iterables import unique, distinct, flatmap, first
 from . import Try, trace
 
-def get_args(cls: type) -> tuple[type, ...]:
-    return tuple(typing.get_args(cls) or flatmap(getattr(cls, "__args__", ())))
-
 def asType[T](t: type[T], value: T) -> T | None:
-    return value if isinstance(value, t) else None
+    return value if istype(value, t) else None
 
 def nameOf(obj: Any) -> str:
-    if name:= getattr(obj, "__qualname__", None): return name;
+    if name:= getattr(obj, "__qualname__", ''): return name;
 
-    name= getattr(obj, "__name__", None)
+    name= getattr(obj, "__name__", '')
     if inspect.isroutine(obj) and (tgt := getattr(obj, "__self__", None)):
         prefix= f"{nameOf(type(tgt))}."
         if not name.startswith(prefix): name= prefix + name;
     return name
+
+def typename(t: type|TypeVar|GenericAlias) -> str:
+    if istype(t,GenericAlias): return f"{typename(t.__origin__)}[{','.join(map(typename, t.__args__))}]"
+    if istype(t,TypeVar): return repr(t).strip('~') # Coerce to lates syntax for invariant type vars.
+    return t.__name__ if isBuiltin(t) or istype(t,TypeVar) else f"{t.__module__}.{t.__qualname__}"
+
+def isNested(cls: type) -> bool:
+    return (outer:= [*_splitTypeName(cls.__qualname__)][-2:-1]) and outer[0] != "<locals>"
 
 def getOuterClass(cls: type) -> type | None:
     """
     If the argument is a nested type, returns the type object for its immediate outer or enclosing class, 
     or None if the argument is not a nested type.
     """
-    if not isinstance(cls, type): return None
+    if not istype(cls, type) and type(cls).__name__ != "_NestedType": return None
     
     qualname = getattr(cls, "__qualname__", "")
 
     # Example: TopLevel.Nested -> ["TopLevel", "Nested"]
     # Example: TopLevel.method.<locals>.LocalInMethod -> ["TopLevel.method.<locals>", "LocalInMethod"]
-    outer_name = first(qualname.rsplit(".", 1)[0:-1])
+    outer_name = [*_splitTypeName(qualname)][0:-1]
     if not outer_name: return None
-    if outer_name.endswith(".<locals>"): return None
+    if outer_name[-1] == "<locals>": return None
 
     # For local classes, the outer name might end with <locals>
     # e.g., 'TopLevel.method.<locals>'
 
     if not (module:= sys.modules.get(cls.__module__)): return None
-    curr = reduce(lambda obj, name: obj and getattr(obj, name, None), outer_name.split("."), module)
+    curr = reduce(lambda obj, name: obj and getattr(obj, name, None), outer_name, module)
     return asType(type, curr)
+
+def enumOuterClasses(cls: type) -> Iterable[type]:
+    """Enumerates all outer classes of a given type from the innermost to the outermost."""
+    outer = cls
+    while outer := getOuterClass(outer): yield outer
+
+def _splitTypeName(name: str) -> Generator[str, None, None]:
+    depth = 0
+    start = 0
+
+    for i, char in enumerate(name):
+        if char == '.' and depth == 0:
+            # Yield the segment from the last start index to the current dot
+            if segment:= name[start:i]: yield segment
+            start = i + 1  # Move start past the dot
+        depth += (char == '[') - (char == ']') # Increase or decrease depth based on bracket
+
+    if segment := name[start:]: yield segment
 
 def isBuiltin(t: type) -> bool: return t.__module__ == str.__module__
 
@@ -78,11 +101,12 @@ def getReturnType(func: Callable[..., Any], default: type|None = None) -> type |
 
 class defaultOf[T]:
     def __class_getitem__(cls, item):
-        t= get_args(super().__class_getitem__(item))[0]
+        t= typing.get_args(super().__class_getitem__(item))[0]
 
-        if t in (int, str, bool, float, list, dict, set, tuple, complex): return t()
-        if hasattr(t, '__default_of__'): return t.__default_of__()
-        return None
+        if istype(t, GenericAlias): t= t.__origin__
+        if t in (int, str, bool, float, list, dict, set, tuple, complex): return lambda: t()
+        if hasattr(t, '__default_of__'): return t.__default_of__
+        return lambda: None
 
 # TODO: Optimize
 def calcSizeof(obj: Any, dump: Callable[[str], None] = None) -> int:
@@ -202,7 +226,7 @@ def getAttributes[T](target: Any, attrType: type[T]) -> list[T]:
     # Check for Annotated metadata
     origin = get_origin(target)
     if origin is Annotated:
-        res.extend(a for a in get_args(target)[1:] if isinstance(a, attrType))
+        res.extend(a for a in typing.get_args(target)[1:] if istype(a, attrType))
 
     # Check for __metadata__ (from @attribute decorators)
     # We use a set to avoid duplicates if the same attribute object was somehow added twice
