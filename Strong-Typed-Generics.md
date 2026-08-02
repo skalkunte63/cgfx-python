@@ -1,50 +1,78 @@
 ### Analysis of `generics.py` and the `@generictype` Decorator
 
-The `@generictype` decorator in `cgfx\core\generics.py` enables a mechanism called **strong-typed realization** for generic classes in Python. Standard Python generics (from the `typing` module) are largely used for static type checking and do not create distinct runtime types when subscripted (e.g., `List[int]` and `List[str]` both have the same runtime type `list`).
+The `@generictype` decorator in `cgfx\core\generics.py` enables **reified generics** for Python. Unlike standard Python generics (`typing.Generic`), which are erased at runtime, `@generictype` ensures that specialized versions of generic classes (e.g., `Atomic[int]`) are distinct runtime type objects with their own identity and behavior.
 
-In contrast, `@generictype` intercepts the subscripting operation (`__class_getitem__`) to dynamically create and cache a new, specialized class at runtime.
+---
 
-#### Key Mechanics of `@generictype`
-1.  **Dynamic Type Creation**: When a class decorated with `@generictype` is subscripted (e.g., `Atomic[int]`), the `realizeGeneric` function is called. It creates a new class using `types.new_class`, naming it descriptively (e.g., `Atomic[int]`).
-2.  **Closure Amendment (`_amendClosures`)**: This is the most critical feature. The realization process inspects the methods of the new class. If a method refers to a generic parameter (like `T` or `TResult`) that was captured in its closure, `_amendClosures` replaces the `TypeVar` symbol with the actual type (e.g., `int` or `complex`).
-3.  **Recursive Realization**: If a generic class inherits from another generic class (e.g., `class Test2[S](Test[S])` in `main.py`), the realization of the subclass triggers a "re-basing" operation (`_rebaseType`) which ensures the entire hierarchy is specialized for the concrete type.
+#### 1. Core Mechanism: `@generictype` and `realizeGeneric`
+
+When a class is decorated with `@generictype`, its `__class_getitem__` is intercepted. Subscripting the class triggers `realizeGeneric`, which performs the following:
+
+*   **Dynamic Class Creation**: It uses `types.new_class` to create a new, specialized class named descriptively (e.g., `MyGeneric[int]`).
+*   **Caching**: Specialized types are cached in `type_cache` to ensure that `MyGeneric[int] is MyGeneric[int]` and `isinstance` checks work correctly.
+*   **Type Registration**: The new class is registered in its parent module to support reflection and pickling.
+
+#### 2. Closure Amendment: Bringing TypeVars to Life
+
+This is the most powerful feature of the library. When a generic class is realized, `_amendClosures` and `_editMembers` inspect the class's members. Any member that refers to a `TypeVar` (like `T`) in its closure has that closure "amended" to point to the concrete type.
+
+Supported members include:
+*   **Instance Methods**: Standard methods can use `T` in their body for `isinstance` checks, type instantiation, etc.
+*   **Class Methods & Static Methods**: Decorated with `@classmethod` or `@staticmethod`, these also receive the amended closures.
+*   **Properties**: `property` getters, setters, and deleters are specialized.
+
+**Example**:
+```python
+@generictype
+class Validator[T]:
+    @staticmethod
+    def is_valid(value) -> bool:
+        # In standard Python, T would be a TypeVar here.
+        # Here, it is the concrete type (e.g., int).
+        return isinstance(value, T)
+```
+
+#### 3. Inheritance and Base Specialization
+
+If a generic class inherits from another generic class, the realization process automatically handles the specialization of the entire hierarchy via `_remakeType`.
+
+*   **Automatic Re-basing**: When `Derived[int]` is realized, if it inherits from `Base[T]`, the system creates a specialized `Base[int]` and makes it the parent of `Derived[int]`.
+*   **Mixed Hierarchies**: It correctly handles cases where a class inherits from a partially or fully realized base (e.g., `class MyIntList(List[int])`).
+
+#### 4. Nested Type Specialization
+
+Generic classes often contain nested classes. `@generictype` ensures that these nested classes stay synchronized with the outer class's type parameters.
+
+*   **Outer Type Awareness**: A nested class `Outer[T].Inner[U]` "sees" both `T` and `U`.
+*   **Lazy Realization**: Nested types are wrapped in `_NestedType` objects, which defer realization until they are subscripted or accessed.
+
+**Example from `main.py`**:
+```python
+@generictype
+class Test[T]:
+    @generictype
+    class _nested[Q]:
+        def get_types(m):
+            return (Q, T) # Both T (outer) and Q (inner) are realized
+```
+
+#### 5. Utilities: `get_args` and `get_params`
+
+The module provides helper functions to inspect generic types:
+*   **`get_args(cls)`**: Returns the concrete type arguments (e.g., `(int,)` for `Atomic[int]`).
+*   **`get_params(cls)`**: Returns the `TypeVar` parameters defined by the generic class.
+
+---
 
 ### Impact: Treating Generic Parameters as Real Types
 
-The primary impact of this mechanism is that code within a generic class can now treat generic parameter symbols (`T`, `TResult`, etc.) as **first-class runtime type objects** rather than just static markers.
+The primary impact is that generic parameter symbols (`T`, `TResult`, etc.) become **first-class runtime type objects**.
 
-#### 1. Runtime Type Operations
-Methods can use generic parameters in runtime expressions such as `isinstance()`, `issubclass()`, or calling the type constructor.
-*   **Example from `main.py`**:
-    ```python
-    @generictype
-    class Test[T]:
-        def make(m) -> T:
-            # T is treated as a real type object here
-            trace << f"[Warn ] Test[{T.__name__}].make() called"
-            ...
-    ```
-    In standard Python, `T.__name__` would fail at runtime because `T` is a `TypeVar`. Under `@generictype`, `T` is replaced by the actual type (e.g., `complex`), making `T.__name__` valid.
-
-#### 2. Type-Driven Logic and Defaults
-Generic parameters can be passed to other generic utilities that expect real types.
-*   **Example from `main.py`**:
-    ```python
-    class _nested[T]:
-        def activate(m) -> T:
-            result = defaultOf[T]  # defaultOf uses T to decide what to return
-            ...
-    ```
-    Here, `defaultOf[T]` (defined in `cgfx\core\types.py`) looks at the realized type of `T` to return a default value like `0` for `int` or `""` for `str`.
-
-#### 3. True Specialization in Nested Classes
-The decorator ensures that nested classes also get realized with the correct concrete types. In `main.py`, `Test[T]._nested[T]` allows the inner class to stay synchronized with the outer class's type specialization.
-
-#### 4. Reflection and Interoperability
-Because the classes are realized as distinct runtime entities:
-*   `type(obj)` returns a unique class like `Atomic[int]`.
-*   `__name__` and `__repr__` reflect the concrete type arguments.
-*   The `type_cache` in `generics.py` ensures that `Atomic[int]` always refers to the same runtime class object, preserving `isinstance` relationships.
+1.  **Runtime Type Operations**: Use `isinstance(obj, T)`, `issubclass(cls, T)`, or call `T()` directly.
+2.  **Type-Driven Logic**: Pass `T` to other utilities (like `defaultOf[T]`) that expect real types.
+3.  **True Specialization**: `type(obj)` returns a unique class like `Atomic[int]`, not the generic origin.
+4.  **Reflection**: `__name__` and `__repr__` accurately reflect the concrete types.
 
 ### Summary
-The `@generictype` decorator transforms Python's "erased" generics into **reified generics**. By amending closures, it bridges the gap between static type definitions and runtime execution, allowing generic parameter symbols to behave as real type variables that can be inspected, invoked, and used for logic during the program's execution.
+
+The `@generictype` decorator transforms Python's "erased" generics into **reified generics**. By amending closures and automatically specializing inheritance hierarchies, it bridges the gap between static type definitions and runtime execution, allowing generic parameter symbols to behave as real type variables.
