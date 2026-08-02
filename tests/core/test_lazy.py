@@ -4,6 +4,7 @@ import sys
 from cgfx.core import Lazy, lazyinit, asType, errors
 from cgfx.core import ustr
 from cgfx.iterables import distinct, first
+from cgfx.core.types import defaultOf
 
 class TestLazy(unittest.TestCase):
     def test_lazy_initialization(self):
@@ -81,26 +82,25 @@ class TestLazy(unittest.TestCase):
         self.assertEqual(repr(lazy_val), "Lazy(10)")
 
     def test_lazy_exception_bubbling(self):
-        def factory() -> str:
+        def factory() -> ustr:
             raise RuntimeError("factory failure")
         
         lazy_val = Lazy(factory)
         with self.assertRaises(RuntimeError) as cm: _ = lazy_val.value
         self.assertEqual(str(cm.exception), "factory failure")
 
-        lazy_val = Lazy(factory, "default")
+        lazy_val = Lazy(factory, ustr("default"), errors.Throw)
         with self.assertRaises(RuntimeError) as cm: _ = lazy_val()
         self.assertEqual(str(cm.exception), "factory failure")
 
-        lazy_val = Lazy(factory, "default", errors.Throw)
-        with self.assertRaises(RuntimeError) as cm: _ = lazy_val()
-        self.assertEqual(str(cm.exception), "factory failure")
+        lazy_val = Lazy(factory, ustr("default"))
+        self.assertEqual(lazy_val(), ustr("default"))
 
-        lazy_val = Lazy(factory, "default", errors.Ignore)
-        self.assertEqual(lazy_val(), "default")
+        lazy_val = Lazy(factory, ustr("default"), errors.Ignore)
+        self.assertEqual(lazy_val(), ustr("default"))
 
         lazy_val = Lazy(factory, onError= errors.Ignore)
-        self.assertEqual(lazy_val(), None)
+        self.assertEqual(lazy_val(), defaultOf[ustr]())
 
 
     def test_lazy_recursion(self):

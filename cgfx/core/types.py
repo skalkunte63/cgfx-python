@@ -24,7 +24,7 @@ def nameOf(obj: Any) -> str:
 
 def typename(t: type|TypeVar|GenericAlias) -> str:
     if istype(t,GenericAlias): return f"{typename(t.__origin__)}[{','.join(map(typename, t.__args__))}]"
-    if istype(t,TypeVar): return repr(t).strip('~') # Coerce to lates syntax for invariant type vars.
+    if istype(t,TypeVar): return repr(t).strip('~') # Coerce to recent syntax for invariant type vars.
     return t.__name__ if isBuiltin(t) or istype(t,TypeVar) else f"{t.__module__}.{t.__qualname__}"
 
 def isNested(cls: type) -> bool:

@@ -35,7 +35,7 @@ class Lazy[TResult]():
         if hasattr(m, '_result'): return
 
         m._result = Atomic[tuple[TResult]]()
-        m._tls = m._ContextFactory(factory, defValue, onError or errors.Throw)
+        m._tls = m._ContextFactory(factory, (lambda: defValue) if defValue is not None else None, onError)
 
     @property
     def ResultType(m) -> type: return TResult
@@ -66,15 +66,15 @@ class Lazy[TResult]():
     class _ContextFactory(Callable[[], tuple[TResult] | None]):
         __slots__ = ("_onErr", "_factory", "_defvalue", "_busy")
 
-        def __init__(m, factory: Callable[[], TResult | None], defValue: TResult | None, on_error: Callable[[Exception], Any] | None = None):
+        def __init__(m, factory: Callable[[], TResult | None], defValue: Callable[[], TResult], on_error: Callable[[Exception], Any] | None = None):
             super().__init__()
-            m._onErr = on_error
+            m._onErr = on_error or (errors.Ignore if defValue else errors.Throw)
             m._factory = factory
-            m._defvalue = (defValue,) #(defValue or defaultOf[TResult](),) #TODO: Fails when T is ustr as it uses Lazy
+            m._defvalue = defValue or defaultOf[TResult]
             m._busy= ThreadLocal[bool](lambda: False)
 
         @property
-        def default(m) -> tuple[TResult]: return m._defvalue
+        def default(m) -> tuple[TResult]: return (m._defvalue(),)
 
         @property
         def _isRecursive(m) -> bool: return m._busy.value
