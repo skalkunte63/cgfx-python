@@ -5,6 +5,8 @@ import multiprocessing
 from collections import namedtuple
 from dis import dis
 from inspect import classify_class_attrs, Attribute, ismethod, isroutine, isfunction, isclass
+from typing import TypeVar, Generic
+from types import GenericAlias
 
 import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
@@ -13,17 +15,38 @@ from cgfx.core import ustr, getStackTrace
 from concurrent.futures import ThreadPoolExecutor, Future
 
 from cgfx.core import trace, types, Try, getMyCaller
-from cgfx.core.generics import generictype
+from cgfx.core.generics import generictype, get_args
 from cgfx.core.atomics import Atomic
-from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, get_args, getHierarchy, defaultOf
+from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
 
 Attr = namedtuple("_Attr", "Name Type Value")
+
+def TVar(name: str, bound: type=None, covariant: bool=False, contravariant: bool=False):
+    tv = TypeVar(name, bound=bound, covariant=covariant, contravariant=contravariant)
+
+    # Custom equality: compare only __name__
+    def _eq(self, other):
+        return self.__name__ == other.__name__
+
+    # Custom hash: hash only __name__
+    def _hash(self):
+        return hash(self.__name__)
+
+    # Bind methods to this instance
+    tv.__eq__ = _eq.__get__(tv, TypeVar)
+    tv.__hash__ = _hash.__get__(tv, TypeVar)
+
+    return tv
+
 
 @generictype
 class Test[T]:
     @generictype
-    class _nested[T]:
-        def activate(m) -> T: return defaultOf[T]
+    class _nested[Q]:
+        def activate(m) -> T: return defaultOf[T]()
+
+        class deepest:
+            def types(m): return (Q, T)
 
     def __init__(m): m.myType= f"MyType: {T}"
 
@@ -36,6 +59,10 @@ class Test2[S](Test[S]):
 
     @property
     def ItemType(m) -> str: return S.__qualname__
+    def create(m): return m.make()
+
+class TestUstr(Test2[ustr]):
+    def __init__(m): super().__init__()
     def create(m): return m.make()
 
 class Sample[T]:
@@ -63,9 +90,35 @@ class Outer:
     class Inner:
         class Deepest: pass
 
-
     def getInner(self):
         return self.Inner()
+
+
+@generictype
+class BaseOuter[T]:
+    @generictype
+    class BaseNestedInner[U]:
+        def get_outer_t_name(self):
+            return T.__name__
+
+        def get_inner_u_name(self):
+            return U.__name__
+
+
+@generictype
+class NestedOuter[T](BaseOuter[T]):
+    @generictype
+    class NestedInner[U]:
+        def get_outer_t_name(self):
+            return T.__name__
+
+        def get_inner_u_name(self):
+            return U.__name__
+
+    @classmethod
+    def get_t(cls):
+        return T
+
 
 # noinspection PyStatementEffect
 class MainShell(CommandShell):
@@ -262,6 +315,19 @@ class MainShell(CommandShell):
 
     def test_caller(m):
         return getMyCaller()
+
+# Obsolete metaclass to realize generic type instances as full types derived from the generic super class.
+# class ___generic_subclass(ABCMeta):
+#     def __getitem__(cls, typeArgs: type | tuple[type, ...]) -> type: return realizeGeneric(cls, typeArgs)
+#
+#     @classmethod
+#     def __prepare__(meta, name, bases, **kw) -> dict[str, Any]: return super().__prepare__(name, bases, **kw)
+#     def __new__(meta, name, bases, namespace, /, **kwargs): return super().__new__(meta, name, bases, namespace, **kwargs)
+#     def __init__(meta, *args, **kwargs): super().__init__(meta)
+#     def __init_subclass__(meta, **kwargs): super().__init_subclass__(kwargs)
+#     def __subclasscheck__(meta, subclass) -> bool: return super().__subclasscheck__(subclass)
+#     def __instancecheck__(meta, instance: Any) -> bool: return super().__instancecheck__(instance)
+
 
 import sys
 import ctypes
