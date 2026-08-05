@@ -170,52 +170,49 @@ def _isUnrealizedGeneric(cls: type) -> bool:
 
 
 class _TypeMapping(Iterable[tuple[TypeVar, type]]):
-    type MappingType= _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
+    type ArgType= type | TypeVar | GenericAlias
 
-    __slots__ = ("_params", "_args", "__weakref__")
+    __slots__ = ("_pairs", "__weakref__")
     __match_args__ = ("params", "args")
 
     @property
-    def params(m) -> tuple[TypeVar, ...]: return m._params
+    def params(m) -> tuple[TypeVar, ...]: return (*map(lambda p: p[0], m),)
 
     @property
-    def args(m) -> tuple[type|TypeVar, ...]: return m._args
+    def args(m) -> tuple[type|TypeVar, ...]: return (*map(lambda p: p[1], m),)
 
     @property
-    def isRealized(m) -> bool: return not any(istype(t, TypeVar) for t in m._args)
+    def isRealized(m) -> bool: return not any(istype(t, TypeVar) for t in m.args)
 
-
-    def resolveArgs(m, mapping: MappingType) -> _TypeMapping:
+    def resolveArgs(m, mapping: ArgType | Iterable[ArgType] | _TypeMapping) -> _TypeMapping:
         """Returns a new _TypeMapping where any m.args that in this object that are TypeVars are looked up in mapping."""
         match mapping:
-            case _TypeMapping(): return _TypeMapping(m._params, tuple(map(lambda t: mapping[t] or t, m._args)))
-            case type() | TypeVar(): return _TypeMapping(m._params, (*flatmap(mapping),))
-            case Iterable(): return _TypeMapping(m._params, (*flatmap(mapping),))
+            case _TypeMapping(): return _TypeMapping(map(lambda p: (p[0], mapping[p[1]] or p[1]), m._pairs))
+            case type() | TypeVar() | GenericAlias() | tuple() as args: return _TypeMapping(m.params, args)
             case _: raise ArgumentError(f"Invalid type argument: {fmt(mapping)}")
 
-    def extend(m, mapping: _TypeMapping) -> _TypeMapping:
-        return _TypeMapping((*m._params, *mapping._params), (*m._args, *mapping._args))
+    def extend(m, mapping: _TypeMapping) -> _TypeMapping: return _TypeMapping((*m, *mapping))
 
-    def __init__(m, clsOrParams: Generic | Iterable[TypeVar] | None, args: type | TypeVar | Iterable[type|TypeVar] = None):
-        args= (*flatmap(args),)
+    def __init__(m, paramSrc: Generic | Iterable[TypeVar], args: type | TypeVar | Iterable[type | TypeVar] = None):
+        args = (*flatmap(args),)
 
-        match clsOrParams:
-            case type() as cls if _isParameterizedType(cls): m._params= get_params(cls); m._args= args or get_args(cls) or m._params
-            case Iterable() as typevars: m._params= (*flatmap(typevars),); m._args= args or m._params
-            case None: m._params= m._args= ()
-            case _: raise TypeError(f"Invalid type mapping: {clsOrParams}")
+        match paramSrc:
+            case type() as cls if _isParameterizedType(cls): params= get_params(cls); args= args or get_args(cls) or params; m._pairs= tuple(zip(params, args)) #
+            case Iterable() as typevars if args: m._pairs= tuple(zip(flatmap(typevars), args))
+            case Iterable() as pairs: m._pairs= (*pairs,)
+            case _: raise TypeError(f"Invalid type mapping: {paramSrc}")
 
-        if len(m._args) != len(m._params): raise TypeError(f"[{m._params}] should have {len(m._params)} type arguments")
-        if any(filter(lambda t: t is Any, m._args)): raise TypeError(f"Generic arguments [{m._args}] should not have 'Any' type arguments")
+        if args and len(m) != len(args): raise TypeError(f"[{m.params}] should have {len(m.params)} type arguments")
+        if any(filter(lambda t: t is Any, m.args)): raise TypeError(f"Generic arguments [{m.args}] should not have 'Any' type arguments")
 
     def __getitem__(m, key: TypeVar | str) -> type|TypeVar:
         k= key.__name__ if istype(key, TypeVar) else key
         return first(typ for T, typ in m if k == T.__name__)
 
-    def __iter__(m) -> Iterator[tuple[TypeVar, type|TypeVar]]: return zip(m._params, m._args)
-    def __len__(m) -> int: return len(m._params)
-    def __str__(m) -> str: return f"[{fmt(m._params).strip('(,)')}] -> [{fmt(m._args).strip('(,)')}]"
-    def __repr__(m) -> str: return f"_TypeMapping({fmt(m._params)}, {fmt(m._args)})"
+    def __iter__(m) -> Iterator[tuple[TypeVar, type|TypeVar]]: return m._pairs.__iter__()
+    def __len__(m) -> int: return len(m._pairs)
+    def __str__(m) -> str: return f"[{fmt(m.params).strip('(,)')}] -> [{fmt(m.args).strip('(,)')}]"
+    def __repr__(m) -> str: return f"_TypeMapping({fmt(m.params)}, {fmt(m.args)})"
 
 
 class _NestedType:

@@ -21,24 +21,6 @@ from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMe
 
 Attr = namedtuple("_Attr", "Name Type Value")
 
-def TVar(name: str, bound: type=None, covariant: bool=False, contravariant: bool=False):
-    tv = TypeVar(name, bound=bound, covariant=covariant, contravariant=contravariant)
-
-    # Custom equality: compare only __name__
-    def _eq(self, other):
-        return self.__name__ == other.__name__
-
-    # Custom hash: hash only __name__
-    def _hash(self):
-        return hash(self.__name__)
-
-    # Bind methods to this instance
-    tv.__eq__ = _eq.__get__(tv, TypeVar)
-    tv.__hash__ = _hash.__get__(tv, TypeVar)
-
-    return tv
-
-
 @generictype
 class Test[T]:
     @generictype
@@ -281,6 +263,9 @@ class MainShell(CommandShell):
         if name in sys.modules: exec(f"from {name} import *")
         cout << format_as_table(m.classify(eval(name)))
 
+    def debugCmd(m, args: CmdArgs):
+        breakpoint()
+
     def attributesCmd(m, args: CmdArgs):
         from cgfx.strings.strings import formatAsLine as fmt
         name= args.Positional[0] if args.Positional else "ustr"
@@ -290,12 +275,13 @@ class MainShell(CommandShell):
 
         cout << f"RESULT -> \033[1;36m{fmt(type(obj))}\033[0m: {fmt(obj)}"
         cout << f"Hierarchy: {fmt(getHierarchy(obj), " <- ")}; Meta: {fmt(getMetaclass(obj))}; Interfaces: {fmt(getInterfaces(obj))}"
-        cout << ""
 
-        vals= asType(dict, obj) or types.getMemberValues(obj, all= "all" in args.Options)
-        if "funcs" in args.Options:
-            vals= {k:v for k,v in vals.items() if inspect.isroutine(v) or isinstance(v, property) }
-        cout << format_as_table(Attr(k, fmt(type(v)), v) for k, v in vals.items() if k != "__doc__")
+        if not isinstance(obj, (str, int, float, bool, type(None),)):
+            cout << ""
+            vals= asType(dict, obj) or types.getMemberValues(obj, all= "all" in args.Options)
+            if "funcs" in args.Options:
+                vals= {k:v for k,v in vals.items() if inspect.isroutine(v) or isinstance(v, property) }
+            cout << format_as_table(Attr(k, fmt(type(v)), v) for k, v in vals.items() if k != "__doc__")
 
     def throwCmd(m, args: CmdArgs):
         raise ValueError("Intentional Failure")

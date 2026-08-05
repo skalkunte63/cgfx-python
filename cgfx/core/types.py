@@ -151,8 +151,11 @@ def getMemberValues(obj: Any, withProps: bool= False, all: bool= False) -> dict[
 
     filter= isAccessor if withProps else isField
     filter= filter if not all else lambda k, v: True
+    special= map(lambda s: f"__{s}__", ("name", "qualname", "base", "bases","mro"))
+    result= {k: getattr(obj, k) for k in special if hasattr(obj, k)}
     slots= set(k for k, v in inspect.getmembers_static(obj) if filter(k, v))
-    return {k: v for k, v in inspect.getmembers(obj) if k in slots}
+    result.update({k: v for k, v in inspect.getmembers(obj) if k in slots})
+    return result
 
 def getBases(obj: type | Any) -> tuple[type, ...]:
     """
