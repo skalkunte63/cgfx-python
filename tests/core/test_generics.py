@@ -1,13 +1,8 @@
 import unittest
-from typing import TypeVar, Generic
 from cgfx.core.generics import generictype, type_cache, get_args
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
 from cgfx.strings import formatAsLine as fmt, format_as_table
 from cgfx.core import trace
-
-T = TypeVar("T")
-S = TypeVar("S")
-
 
 @generictype
 class SimpleGeneric[T]:
@@ -132,20 +127,9 @@ class TestGenerics(unittest.TestCase):
         inst = inner_str()
         self.assertEqual(inst.get_outer_t_name(), "complex")
 
-        #from core import trace
-        #from core.generics import type_cache
-        #from strings import format_as_table
         from cgfx.core.generics import _isUnrealizedGeneric as isUnrealizedGeneric
         self.assertTrue(all(not isUnrealizedGeneric(v) for k,v in type_cache.items()), "All cached generic types should be realized")
         trace << format_as_table(type_cache)
-
-    def test_inheritance_realization(self):
-        derived_float = DerivedGeneric[float]
-        # DerivedGeneric is NOT decorated with @generictype in this test case definition
-        # Wait, if it's not decorated, it might not work as expected for S.
-        # But wait, realizeGeneric checks issubclass(cls, Generic).
-        # Standard Generic[S] has __class_getitem__ but it doesn't call realizeGeneric.
-        pass
 
     def test_any_unsupported(self):
         @generictype
@@ -273,7 +257,7 @@ class TestGenericsInheritance(unittest.TestCase):
                 return T
 
         realized = ClassMemberTest[int]
-        
+
         # Property SHOULD work if it's a function (getter)
         inst = realized()
         self.assertEqual(inst.type_prop, int)

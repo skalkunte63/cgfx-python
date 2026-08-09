@@ -1,7 +1,7 @@
 from typing import Annotated
 
-from cgfx.core import asType, attribute, getAttributes
-from cgfx.core.types import codeToFunction
+from cgfx.core import attribute, getAttributes
+from cgfx.core.types import codeToFunction, asType
 from cgfx.shell import CommandShell
 from cgfx.core import ustr
 
@@ -40,11 +40,11 @@ def test_as_type():
     class MockShell(CommandShell):
         pass
 
-    assert asType(int, 10) == 10
-    assert asType(str, "hello") == "hello"
-    assert asType(int, "10") is None
-    assert asType(float, 1) is None # int is not float in isinstance
-    assert asType(CommandShell, MockShell()) is not None
+    assert asType[int](10) == 10
+    assert asType[str]("hello") == "hello"
+    assert asType[int]("10") is None
+    assert asType[float](1) is None # int is not float in isinstance
+    assert asType[CommandShell](MockShell()) is not None
 
 def test_default_of():
     from cgfx.core.types import defaultOf

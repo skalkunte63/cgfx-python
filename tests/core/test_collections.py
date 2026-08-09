@@ -1,6 +1,81 @@
 import unittest
 import threading
-from cgfx.core.collections import ConcurrentDict
+from typing import TypeVar
+
+from cgfx.core.collections import ConcurrentDict, Map
+from cgfx.core import ustr
+from cgfx.core.types import asType
+
+
+class TestMap(unittest.TestCase):
+    def test_map_basic(self):
+        m = Map[str, int]()
+        m["a"] = 1
+        self.assertEqual(m["a"], 1)
+        self.assertEqual(m.get("a"), 1)
+        self.assertEqual(m.get("b", 2), 2)
+        self.assertTrue("a" in m)
+        
+    def test_map_pop(self):
+        m = Map[str, int](a=1, b=2)
+        self.assertEqual(m.pop("a"), 1)
+        self.assertNotIn("a", m)
+        self.assertEqual(m.pop("c", 3), 3)
+        
+    def test_map_setdefault(self):
+        m = Map[str, int]()
+        self.assertEqual(m.setdefault("a", 1), 1)
+        self.assertEqual(m["a"], 1)
+        self.assertEqual(m.setdefault("a", 2), 1)
+        
+    def test_map_update(self):
+        m = Map[str, int](a=1)
+        m.update({"b": 2}, c=3)
+        self.assertEqual(m["b"], 2)
+        self.assertEqual(m["c"], 3)
+        
+    def test_map_keys_items(self):
+        m = Map[str, int](a=1, b=2)
+        self.assertEqual(set(m.keys()), {"a", "b"})
+        self.assertEqual(set(m.items()), {("a", 1), ("b", 2)})
+
+    def test_map_fromkeys(self):
+        m = Map.fromkeys(["a", "b"], 0)
+        self.assertIsInstance(m, Map)
+        self.assertIsInstance(m, Map[str,int])
+        self.assertEqual(m["a"], 0)
+        self.assertEqual(m["b"], 0)
+
+    def test_map_reversed(self):
+        m = Map[str, int](a=1, b=2)
+        self.assertEqual(list(reversed(m)), ["b", "a"])
+
+    def test_map_with_keyid(self):
+        m = Map[str, int](keyid=lambda k: k.casefold())
+        m["A"] = 1
+        self.assertEqual(m["a"], 1)
+
+        mmm= Map[TypeVar, type](Q=ustr, TResult=int, keyid=lambda tvar: tvar.__name__)
+        mmm.update(Z=complex, TExtra=str)
+
+        Q=TypeVar('Q'); TResult=TypeVar('TResult')
+
+        assert mmm[Q] is ustr
+        assert mmm[TResult] is int
+        assert TypeVar('TExtra') in mmm
+        assert all(asType[TypeVar](k) for k in mmm.keys())
+        assert all(asType[type](v) for v in mmm.values())
+        assert all(asType[TypeVar](k) and asType[type](v) for k, v in mmm.items())
+
+        # Should fail to set custom keyid if passed positionally
+        m2 = Map[str, int](lambda k: k.lower())
+        # The lambda is now in *args, so it's passed to _xform.
+        # _xform ignores anything that isn't a tuple or dict.
+        # So keyid defaults to identity.
+        self.assertEqual(m2._id("A"), "A")
+        m2["A"] = 1
+        with self.assertRaises(KeyError):
+            _ = m2["a"]
 
 class TestConcurrentDict(unittest.TestCase):
     def test_basic_ops(self):

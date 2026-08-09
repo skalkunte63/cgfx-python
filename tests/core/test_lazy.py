@@ -19,8 +19,8 @@ class TestLazy(unittest.TestCase):
         self.assertTrue(issubclass(type(lazy_ustr), Lazy))
         self.assertTrue(type(lazy_ustr) is Lazy[ustr], f"type(lazy_ustr) is {type(lazy_ustr)} and not {Lazy[ustr]}")
         self.assertTrue(type(lazy_ustr) is not Lazy[str])
-        self.assertIs(asType(Lazy[ustr], lazy_ustr), lazy_ustr)
-        self.assertIs(asType(Lazy, lazy_ustr), lazy_ustr)
+        self.assertIs(asType[Lazy[ustr]](lazy_ustr), lazy_ustr)
+        self.assertIs(asType[Lazy](lazy_ustr), lazy_ustr)
 
         self.assertEqual(call_count, 0)
         self.assertEqual(lazy_ustr.value, "initialized")
