@@ -1,8 +1,11 @@
 import inspect
+import importlib
+import importlib.metadata as meta
 import sys
 import os
 import multiprocessing
 from collections import namedtuple
+from collections.abc import Callable
 from dis import dis
 from inspect import classify_class_attrs, Attribute, ismethod, isroutine, isfunction, isclass
 from typing import TypeVar, Generic
@@ -18,6 +21,7 @@ from cgfx.core import trace, types, Try, getMyCaller
 from cgfx.core.generics import generictype, get_args
 from cgfx.core.atomics import Atomic
 from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
+from cgfx.core.collections import Map
 
 Attr = namedtuple("_Attr", "Name Type Value")
 
@@ -101,6 +105,9 @@ class NestedOuter[T](BaseOuter[T]):
     def get_t(cls):
         return T
 
+class MyKey:
+    def __init__(self, value: TypeVar):
+        self.value = value
 
 # noinspection PyStatementEffect
 class MainShell(CommandShell):
@@ -278,7 +285,7 @@ class MainShell(CommandShell):
 
         if not isinstance(obj, (str, int, float, bool, type(None),)):
             cout << ""
-            vals= asType(dict, obj) or types.getMemberValues(obj, all= "all" in args.Options)
+            vals= asType[dict](obj) or types.getMemberValues(obj, all="all" in args.Options)
             if "funcs" in args.Options:
                 vals= {k:v for k,v in vals.items() if inspect.isroutine(v) or isinstance(v, property) }
             cout << format_as_table(Attr(k, fmt(type(v)), v) for k, v in vals.items() if k != "__doc__")
