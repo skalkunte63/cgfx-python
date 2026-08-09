@@ -49,7 +49,7 @@ class CmdArgs(Iterable[str]):
     def _projectAs(v: Any, def_value: Any) -> Any:
         if v is None or def_value is None: return v
         typ= type(def_value)
-        return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
+        return asType[typ](v) or Try(typ, v, onErr=lambda _: def_value)
 
     @staticmethod
     def _delimit_args(s: str) -> str:
@@ -98,7 +98,7 @@ class CmdArgs(Iterable[str]):
             m._opts = tuple(sorted(opts, key=lambda opt: opt.name, reverse=True))
 
         def __getitem__(m, key: str | tuple[str, Any]) -> Any:
-            return m.get(*(asType(tuple, key) or (key,)))
+            return m.get(*(asType[tuple](key) or (key,)))
 
         def __contains__(m, name: str) -> bool: return any(name.startswith(k.name) for k in m._opts)
 

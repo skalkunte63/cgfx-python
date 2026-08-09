@@ -1,16 +1,16 @@
-from typing import Iterable
+from typing import Iterable, Iterator
 
 NoMore = object()
 
 def unique[T](items: Iterable[T], default: T = None) -> T | None:
     """Returns the element of a single-element iterable, or None for other sequences."""
-    it = iter(items)
+    it = items if isinstance(items, Iterator) else iter(items)
     first = next(it, NoMore)
     return first if first is not NoMore and next(it, NoMore) is NoMore else default
 
 def first[T](items: Iterable[T], default: T = None) -> T | None:
     """Returns the first element of an iterable, or an optional default if empty."""
-    return next(iter(items), default)
+    return next(items if isinstance(items, Iterator) else iter(items), default)
 
 def distinct[T](items: Iterable[T]) -> Iterable[T]:
     """Yields unique elements from an iterable, preserving the order of their first occurrence."""

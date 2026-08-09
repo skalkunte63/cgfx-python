@@ -1,11 +1,90 @@
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Iterable, Any, TypeVar
 import threading
+from builtins import isinstance as istype
 
+from .types import asType
+from ..iterables import first
 from ..core.generics import generictype
+
+@generictype
+class Map[TKey, V](dict[TKey, V]):
+    """ A subclass of dict that optionally accepts a keyid function to change the identity for keys.
+
+    This is implemented as a realized generic type, supported by generics module.
+    """
+    def __init__(m, *args, keyid: Callable[[TKey], Any] | None = None, **kwargs):
+        super().__init__()
+        m._id= keyid or (lambda x: x)
+        m.update(*args, **kwargs)
+        assert not istype(TKey, TypeVar), "TKey is not a concrete type -- possible issue with generics module"
+
+    def __new__(cls, *args, **kwargs):
+        if cls is Map:
+            # Infer generic type arguments from supplied parameters
+            match first(args):
+                case tuple() as tup: cls= cls[type(tup[0]), type(tup[1])]
+                case dict() as d: cls= cls[type(first(d.keys())), type(first(d.values()))]
+                case _: cls= cls[object, object]
+
+        return super().__new__(cls, *args, **kwargs)
+
+    def __getitem__(m, key: TKey) -> V: return super().__getitem__(m._keyOf(key))
+    def __setitem__(m, key: TKey, value: V): super().__setitem__(m._keyOf(key), value)
+    def __delitem__(m, key: TKey): super().__delitem__(m._keyOf(key))
+    def __contains__(m, key: object) -> bool: return super().__contains__(m._keyOf(key))
+    def __iter__(m) -> Iterator[TKey]: yield from m.keys()
+    def __reversed__(m) -> Iterator[TKey]: return map(lambda k: k.val, super().__reversed__())
+
+    def get(m, key: TKey, default: V | None = None) -> V | None:
+        return super().get(m._keyOf(key), default)
+
+    def pop(m, key: TKey, default: V | None = None) -> V:
+        return super().pop(m._keyOf(key), default)
+
+    def popitem(m) -> tuple[TKey, V]:
+        return super().popitem()
+
+    def setdefault(m, key: TKey, default: V | None = None) -> V:
+        return super().setdefault(m._keyOf(key), default)
+
+    def update(m, *args, **kwargs):
+        # noinspection PyCallingNonCallable
+        def parsekey(k: TKey | str) -> TKey: return asType[TKey](k) or TKey(k)
+        super().update({*m._xform(args)})
+        super().update((m._keyOf(parsekey(k)), v) for k,v in kwargs.items())
+
+    def keys(m) -> Iterable[TKey]:
+        yield from map(lambda k: k.val, super().keys())
+
+    def items(m) -> Iterable[tuple[TKey, V]]:
+        yield from map(lambda kv: (kv[0].val,kv[1]), super().items())
+
+    @classmethod
+    def fromkeys(cls, iterable: Iterable[TKey], value: V | None = None) -> 'Map[TKey, V]':
+        if cls is Map:
+            _K, _V= type(first(iterable) or object()), object if value is None else type(value)
+            return cls[_K, _V].fromkeys(iterable, value)
+
+        return cls((), **super().fromkeys(iterable, value))
+
+    def _keyOf(m, key: TKey | str): return m._Key(key, m._id(key))
+
+    def _xform(m, args):
+        for arg in args:
+            match arg:
+                case tuple() as k,v: yield m._keyOf(k), v
+                case dict() as d: yield from ((m._keyOf(k), v) for k,v in d.items())
+
+    class _Key:
+        def __init__(m, key: TKey, keyid: Any): m.val= key; m.id= keyid
+        def __eq__(m, other): return istype(other, Map._Key) and m.id == other.id
+        def __ne__(m, other): return not m.__eq__(other)
+        def __hash__(m): return hash(m.id)
+
 
 
 @generictype
-class ConcurrentDict[K, V]():
+class ConcurrentDict[K, V]:
     """
     A thread-safe dictionary implementation similar to .NET's ConcurrentDictionary.
     It provides atomic operations for adding, updating, and retrieving items.

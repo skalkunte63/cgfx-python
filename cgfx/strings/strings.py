@@ -13,7 +13,7 @@ def dumpObj(obj: object) -> str:
     fmt= formatAsLine
     _Attr = namedtuple("_Attr", "Name Type Value")
 
-    vals = asType(dict, obj) or getMemberValues(obj, all=True)
+    vals = asType[dict](obj) or getMemberValues(obj, all=True)
     text= f"RESULT -> {fmt(type(obj))}: {fmt(obj)}\n"
     text += f"Hierarchy: {fmt(getHierarchy(obj), " <- ")}; Meta: {fmt(getMetaclass(obj))}; Interfaces: {fmt(getInterfaces(obj))}\n"
     text += format_as_table(_Attr(k, nameOf(type(v)), v) for k, v in vals.items())

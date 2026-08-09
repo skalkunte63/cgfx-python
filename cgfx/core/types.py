@@ -2,16 +2,36 @@ import inspect
 from builtins import isinstance as istype
 from functools import reduce
 from types import MemberDescriptorType, FunctionType, CodeType, GenericAlias
-from collections.abc import Iterable
-from typing import Callable, get_type_hints, Annotated, get_origin, Generator, Any, TypeVar
+from collections.abc import Iterable, Callable
+from typing import get_type_hints, Annotated, get_origin, Generator, Any, TypeVar
+from ctypes import ArgumentError
 import typing
 import annotationlib
 import sys
 
 from . import Try, trace
 
-def asType[T](t: type[T], value: T) -> T | None:
-    return value if istype(value, t) else None
+
+class asType[T]:
+    """A type casting function that returns None if its sole argument is not of the specified type."""
+
+    impl_cache = {}  # TODO: make thread safe for concurrent operations
+
+    # Placeholder definition for static type checking to see this as a callable
+    def __call__(self, value: Any) -> T | None: raise NotImplementedError
+    def __new__(cls, *args, **kwargs): raise ArgumentError("asType must be invoked with type arguments, e.g. asType[int](obj)")
+
+    def __class_getitem__(cls, typ: type[T]) -> Callable[[Any], T | None]:
+        if func := asType.impl_cache.get(typ, None): return func
+
+        T: type= typing.get_args(super().__class_getitem__(typ))[0] # validates args
+
+        assert typ is T
+
+        def _asType(value: Any) -> T | None: return value if istype(value, T) else None
+
+        asType.impl_cache[typ]= _asType
+        return _asType #TODO enrich with annotations/type hints
 
 def nameOf(obj: Any) -> str:
     if name:= getattr(obj, "__qualname__", ''): return name;
@@ -50,7 +70,7 @@ def getOuterClass(cls: type) -> type | None:
 
     if not (module:= sys.modules.get(cls.__module__)): return None
     curr = reduce(lambda obj, name: obj and getattr(obj, name, None), outer_name, module)
-    return asType(type, curr)
+    return asType[type](curr)
 
 def enumOuterClasses(cls: type) -> Iterable[type]:
     """Enumerates all outer classes of a given type from the innermost to the outermost."""
@@ -97,11 +117,11 @@ def getReturnType(func: Callable[..., Any], default: type|None = None) -> type |
 # def ProjectAs[T](v: Any, def_value: T | None) -> T | None:
 #     if v is None or def_value is None: return v
 #     typ= type(def_value)
-#     return asType(typ, v) or Try(typ, v, onErr=lambda _: def_value)
+#     return AsType[typ](v) or Try(typ, v, onErr=lambda _: def_value)
 
 class defaultOf[T]:
-    def __class_getitem__(cls, item):
-        t= typing.get_args(super().__class_getitem__(item))[0]
+    def __class_getitem__(cls, types):
+        t= typing.get_args(super().__class_getitem__(types))[0]
 
         if istype(t, GenericAlias): t= t.__origin__
         if t in (int, str, bool, float, list, dict, set, tuple, complex): return lambda: t()
@@ -144,10 +164,10 @@ def calcSizeof(obj: Any, dump: Callable[[str], None] = None) -> int:
 
 def getMemberValues(obj: Any, withProps: bool= False, all: bool= False) -> dict[str, Any]:
     def isAccessor(name: str, v: Any) -> bool:
-        return (v is MemberDescriptorType or inspect.ismodule(v) or not (inspect.isroutine(v) or inspect.isclass(v) or asType(property, v) or v is None)) and name != "_fields_" and not name.startswith("__")
+        return (v is MemberDescriptorType or inspect.ismodule(v) or not (inspect.isroutine(v) or inspect.isclass(v) or asType[property](v) or v is None)) and name != "_fields_" and not name.startswith("__")
 
     def isField(name: str, v: Any) -> bool:
-        return (v is MemberDescriptorType or inspect.ismodule(v) or not (inspect.isroutine(v) or inspect.isclass(v) or asType(property, v) or v is None)) and name != "_fields_" and not name.startswith("__")
+        return (v is MemberDescriptorType or inspect.ismodule(v) or not (inspect.isroutine(v) or inspect.isclass(v) or asType[property](v) or v is None)) and name != "_fields_" and not name.startswith("__")
 
     filter= isAccessor if withProps else isField
     filter= filter if not all else lambda k, v: True
@@ -163,7 +183,7 @@ def getBases(obj: type | Any) -> tuple[type, ...]:
 
     _
     """
-    cls= asType(type, obj) or type(obj)
+    cls= asType[type](obj) or type(obj)
     return tuple(filter(lambda t: not inspect.isabstract(t), cls.__bases__))
 
 def getHierarchy(obj: Any) -> tuple[type, ...]:
@@ -172,7 +192,7 @@ def getHierarchy(obj: Any) -> tuple[type, ...]:
 
     _
     """
-    cls= asType(type, obj) or type(obj)
+    cls= asType[type](obj) or type(obj)
     mro= cls.__mro__
     return tuple(c for c in mro if not inspect.isabstract(c))
 
@@ -183,7 +203,7 @@ def getInterfaces(obj: Any) -> tuple[type, ...]:
     In Python, this typically means classes in the MRO that are marked as ABCs
     or specifically intended to be interfaces.
     """
-    mro= (asType(type, obj) or type(obj)).__mro__
+    mro= (asType[type](obj) or type(obj)).__mro__
     return tuple(c for c in mro if inspect.isabstract(c))
 
 def getMetaclass(obj: Any) -> type:
@@ -192,7 +212,7 @@ def getMetaclass(obj: Any) -> type:
 
     --
     """
-    return type((asType(type, obj) or type(obj)))
+    return type((asType[type](obj) or type(obj)))
 
 def codeToFunction(code: CodeType, globals: dict[str, Any] = None, name: str = None) -> FunctionType:
     """

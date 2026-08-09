@@ -2,6 +2,7 @@ import sys
 import re
 import types
 import typing
+import cgfx
 from ctypes import ArgumentError
 from functools import reduce
 from types import GenericAlias
@@ -11,12 +12,14 @@ from builtins import isinstance as istype
 
 from . import trace, Try
 from ..iterables import flatmap, first, unique
-from ..strings import formatAsLine as fmt
 
 #TODO: Add support for more generic type parameters like: Ellipsis, TypeVarTuple, etc.
 #TODO: Add type parameter default support, possible covariance and contravariance.
 
 type_cache = {} #TODO: make thread safe for concurrent operations
+
+# defined for internal use; To avoid importing cgfx.strings
+def fmt(o): return cgfx.strings.formatAsLine(o)
 
 def generictype(cls):
     """A decorator applied to a generic class to enable strong-typed realization."""
@@ -126,7 +129,9 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
     amendableNames = r"^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$"
     srcCls= srcCls or new_cls
 
-    if new_cls is not srcCls: mappings = [(srcCls, new_cls), *(mappings or [])]
+    # When new_cls does not inherit from srcCls, need to map refs to srcCls to new_cls in any method closures
+    # Such closure references in methods are generated when super() is used in a class method
+    if not issubclass(new_cls, srcCls): mappings = [(srcCls, new_cls), *(mappings or [])]
     if not mappings: return
 
     for mbrName, mbr in membersOf(srcCls, lambda name: bool(re.match(amendableNames, name))):
@@ -134,7 +139,7 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
 
 
 def _remakeType(cls: type, overrides: dict[str, Any] = None, mapBase: Callable[[type],type]= None, mappings: Iterable[tuple[TypeVar | type, type]]= None, *, defaults: dict= None) -> type:
-    """Remake a type with the given overrides and base mapping."""
+    """Remake a type with the given overrides and/or base mapping."""
 
     bases= (*map(mapBase or (lambda b: b), cls.__bases__),)
     if not (bases != cls.__bases__ or overrides or first(_editMembers(cls, mappings=mappings))):

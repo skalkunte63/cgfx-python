@@ -36,7 +36,7 @@ class CommandShell:
 
 
     def Run(m, cmdNameOrArgs: str | CmdArgs, *args: str) -> Exception | None:
-        if not (cmdArgs:= asType(CmdArgs, cmdNameOrArgs)):
+        if not (cmdArgs:= asType[CmdArgs](cmdNameOrArgs)):
             cmdArgs = CmdArgs.Parse(cmdNameOrArgs, ["q", m.Name, *m._commands.keys()])
             if args: cmdArgs = CmdArgs(cmdArgs.Name, [*args])
 
@@ -48,7 +48,7 @@ class CommandShell:
         def onError(err: Exception) -> Exception: cout << f"\033[1;31mError\033[0m: {errors.format(err)}"; return err
 
         action = m.Commands.get(cmd.Name, None)
-        if (action): return asType(Exception, Try(action, cmd, onErr=onError));
+        if (action): return asType[Exception](Try(action, cmd, onErr=onError));
         if (cmd.Name): cout << f"Command not found: {cmd.Name}"
         m.ShowHelp()
 
