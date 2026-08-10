@@ -277,7 +277,7 @@ class MainShell(CommandShell):
         breakpoint()
 
     def attributesCmd(m, args: CmdArgs):
-        from cgfx.strings.strings import formatAsLine as fmt
+        from cgfx.strings import formatAsLine as fmt
         name= args.Positional[0] if args.Positional else "ustr"
         if name in sys.modules: exec(f"from {name} import *")
 
