@@ -1,4 +1,5 @@
-from cgfx.core import Try, errors
+from cgfx.core.core import Try
+from cgfx.core.errors import errors
 
 def test_try_success():
     def action(): return "success"

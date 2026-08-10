@@ -14,10 +14,13 @@ from types import GenericAlias
 import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
 from cgfx.strings import *
-from cgfx.core import ustr, getStackTrace
+from cgfx.core.ustr import ustr
+from cgfx.core.stacks import getStackTrace
 from concurrent.futures import ThreadPoolExecutor, Future
 
-from cgfx.core import trace, types, Try, getMyCaller
+from cgfx.core.core import trace, Try
+from cgfx.core.stacks import getMyCaller
+from cgfx.core import types as core_types
 from cgfx.core.generics import generictype, get_args
 from cgfx.core.atomics import Atomic
 from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
@@ -128,27 +131,27 @@ class MainShell(CommandShell):
 
     def gcCmd(self, args: CmdArgs):
         o= ustr("Sunil")
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
         o= Atomic[int](3)
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
         o= Atomic[complex](2 + 1j)
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
         o= object()
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
         o= 35
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)} (sys: {sys.getsizeof(o)})"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)} (sys: {sys.getsizeof(o)})"
         o= self.EnvVar("A", "B")
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
-        o= cgfx.core.Lazy[int](lambda: 22)
-        cout << f"Size of {type(o)} is {types.calcSizeof(o, trace.write)} -> {o.value}"
-        cout << f"Size of {type(o)} after is {types.calcSizeof(o, trace.write)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
+        o= cgfx.core.lazy.Lazy[int](lambda: 22)
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {core_types.calcSizeof(o, trace.write)}"
 
-        o= cgfx.core.Lazy(lambda: 22.5+2j, 0+0j)
-        cout << f"Size of {type(o)} is {types.calcSizeof(o, trace.write)} -> {o.value}"
-        cout << f"Size of {type(o)} after is {types.calcSizeof(o, trace.write)}"
+        o= cgfx.core.lazy.Lazy(lambda: 22.5+2j, 0+0j)
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o, trace.write)} -> {o.value}"
+        cout << f"Size of {type(o)} after is {core_types.calcSizeof(o, trace.write)}"
 
         o= cgfx.core.collections.ConcurrentDict[str, int]()
-        cout << f"Size of {type(o)} is {types.calcSizeof(o)}"
+        cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
 
 
         # import gc
@@ -285,7 +288,7 @@ class MainShell(CommandShell):
 
         if not isinstance(obj, (str, int, float, bool, type(None),)):
             cout << ""
-            vals= asType[dict](obj) or types.getMemberValues(obj, all="all" in args.Options)
+            vals= asType[dict](obj) or core_types.getMemberValues(obj, all="all" in args.Options)
             if "funcs" in args.Options:
                 vals= {k:v for k,v in vals.items() if inspect.isroutine(v) or isinstance(v, property) }
             cout << format_as_table(Attr(k, fmt(type(v)), v) for k, v in vals.items() if k != "__doc__")

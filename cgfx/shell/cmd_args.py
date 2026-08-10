@@ -1,8 +1,10 @@
 from collections import namedtuple
 from typing import Any, Iterable, Sequence
-from ..core import ustr
-from cgfx.iterables import unique, first
-from ..core import Try, errors, asType
+from ..iterables import unique, first
+from ..core.ustr import ustr
+from ..core.core import Try
+from ..core.errors import errors
+from ..core.types import asType
 
 class CmdArgs(Iterable[str]):
     __slots__ = ("_name", "_raw_args", "_positional", "_options", "__weakref__")

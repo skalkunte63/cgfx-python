@@ -3,7 +3,7 @@ import threading
 from typing import TypeVar
 
 from cgfx.core.collections import ConcurrentDict, Map
-from cgfx.core import ustr
+from cgfx.core.ustr import ustr
 from cgfx.core.types import asType
 
 

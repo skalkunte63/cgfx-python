@@ -1,7 +1,9 @@
 from typing import Any, Callable
 import inspect
 
-from . import errors, types
+from .errors import errors
+from .types import asType
+from . import types
 from .generics import generictype
 
 from ..iterables import *

@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from cgfx.core import attribute, getAttributes
+from cgfx.core.types import attribute, getAttributes
 from cgfx.core.types import codeToFunction, asType
 from cgfx.shell import CommandShell
-from cgfx.core import ustr
+from cgfx.core.ustr import ustr
 
 
 def test_attributes():

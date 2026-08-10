@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any, TypeVar, Generic
 from builtins import isinstance as istype
 
-from . import trace, Try
+from .core import trace, Try
 from ..iterables import flatmap, first, unique
 
 #TODO: Add support for more generic type parameters like: Ellipsis, TypeVarTuple, etc.
