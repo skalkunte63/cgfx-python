@@ -2,7 +2,7 @@ import unittest
 from cgfx.core.generics import generictype, type_cache, get_args
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
 from cgfx.strings import formatAsLine as fmt, format_as_table
-from cgfx.core.core import trace
+from cgfx.core import trace
 
 @generictype
 class SimpleGeneric[T]:

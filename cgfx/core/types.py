@@ -9,7 +9,7 @@ import typing
 import annotationlib
 import sys
 
-from .core import Try, trace
+from . import Try, trace
 
 
 class asType[T]:

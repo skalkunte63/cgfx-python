@@ -6,7 +6,7 @@ from collections.abc import Iterable, Callable
 from _types import CodeType, FrameType
 from inspect import ismethod, isroutine, isfunction, isclass
 
-from .core import Try, trace
+from . import Try, trace
 from ..strings import formatAsLine, format_as_table, format_properties
 
 def getStackTrace(depth: int= 0) -> str:

@@ -2,7 +2,7 @@ from collections import namedtuple
 from typing import Any, Iterable, Sequence
 from ..iterables import unique, first
 from ..core.ustr import ustr
-from ..core.core import Try
+from ..core import Try
 from ..core.errors import errors
 from ..core.types import asType
 

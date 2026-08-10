@@ -18,7 +18,7 @@ from cgfx.core.ustr import ustr
 from cgfx.core.stacks import getStackTrace
 from concurrent.futures import ThreadPoolExecutor, Future
 
-from cgfx.core.core import trace, Try
+from cgfx.core import trace, Try
 from cgfx.core.stacks import getMyCaller
 from cgfx.core import types as core_types
 from cgfx.core.generics import generictype, get_args
