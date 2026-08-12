@@ -7,8 +7,8 @@ from . import types
 from .generics import generictype
 
 from ..iterables import *
-from .thread_local import ThreadLocal
 from . import Try
+from .threads import ThreadLocal
 from .atomics import Atomic
 from .types import defaultOf
 
