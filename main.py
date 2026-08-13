@@ -117,18 +117,6 @@ class MainShell(CommandShell):
     EnvVar = namedtuple("EnvVar", "Name Value")
     Module = namedtuple("Module", "Name Path")
 
-    @staticmethod
-    def classify(obj) -> list[Attribute]:
-        if isclass(obj): return classify_class_attrs(obj)
-        
-        if not hasattr(obj, '__dict__'): return []
-        
-        definingClass = type(obj).__name__
-        return [
-            Attribute(name, 'method' if isroutine(value) else 'data', definingClass, value)
-            for name, value in obj.__dict__.items()
-        ]
-
     def gcCmd(self, args: CmdArgs):
         o= ustr("Sunil")
         cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
@@ -194,23 +182,6 @@ class MainShell(CommandShell):
         # # assert cls is Lazy
         # cout << f"get_origin(cls)= {typing.get_origin(cls)}; args= {typing.get_args(cls)}"
 
-    def atomCmd(self, args: CmdArgs):
-        a = Atomic[int](10)
-        assert isinstance(a, Atomic)
-        assert a.value == 10
-        assert type(a).__name__ == "Atomic[int]"
-        assert type(a).__origin__ == Atomic
-
-        try:
-            b = Atomic[list[str]](["a", "b"])
-            assert b.value == ["a", "b"]
-            #assert type(b).__name__ == "Atomic[list]"
-        except Exception as e:
-            cout << "BAD"
-            return
-
-        cout << "Good"
-
     def classDef(self):
         class Test3[S](Test[S]):
             def __init__(m):
@@ -247,10 +218,6 @@ class MainShell(CommandShell):
 
     def clsCmd(m, args: CmdArgs): cout << "\033[H\033[2J"
 
-    def traceCmd(m, args: CmdArgs):
-        cnt= args[0, 10]
-        for i in range(cnt): trace << f"[Warn ] Trace {i}"
-
     def echoCmd(m, args: CmdArgs):
         if ("show" in args.Options): cout << format_properties(args) << "\n"
         v= ustr.Empty
@@ -266,12 +233,6 @@ class MainShell(CommandShell):
             for name, mod in sys.modules.items() if mod is not None
         ]
         cout << format_as_table(sorted(modules_data, key=lambda x: x.Name))
-
-    def dumpCmd(m, args: CmdArgs):
-        name= args.Positional[0] if args.Positional else "ustr"
-        # cout << format_as_table(inspect.classify_class_attrs(eval(name)))
-        if name in sys.modules: exec(f"from {name} import *")
-        cout << format_as_table(m.classify(eval(name)))
 
     def debugCmd(m, args: CmdArgs):
         breakpoint()

@@ -55,7 +55,7 @@ def getOuterClass(cls: type) -> type | None:
     If the argument is a nested type, returns the type object for its immediate outer or enclosing class, 
     or None if the argument is not a nested type.
     """
-    if not istype(cls, type) and type(cls).__name__ != "_NestedType": return None
+    if not istype(cls.__class__, type): return None  # NOTE: a type proxy instance like _NestedType in generics will delegate __class__
     
     qualname = getattr(cls, "__qualname__", "")
 
