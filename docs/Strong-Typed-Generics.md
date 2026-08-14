@@ -1,4 +1,4 @@
-### Analysis of `generics.py` and the `@generictype` Decorator
+### Strong Generic Types in Python
 
 The `@generictype` decorator in `cgfx\core\generics.py` enables **reified generics** for Python. Unlike standard Python generics (`typing.Generic`), which are erased at runtime, `@generictype` ensures that specialized versions of generic classes (e.g., `Atomic[int]`) are distinct runtime type objects with their own identity and behavior.
 

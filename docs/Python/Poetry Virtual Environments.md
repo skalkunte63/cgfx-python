@@ -22,6 +22,3 @@ When the Poetry-managed Python starts, it automatically populates `sys.path` wit
 
 ### 5. Environment Activation Scripts
 Poetry provides `activate` scripts (found in the `Scripts` folder) that temporarily modify your terminal's `PATH` environment variable. When activated, the command `python` points directly to the virtual environment's interpreter instead of the system-wide one.
-
-### Summary
-The reason `python main.py` fails while the full path to the Poetry executable works is that the **Poetry environment provides the "glue"** (via `.pth` files and isolated `site-packages`) that connects your code to its dependencies. Without that environment active, Python has no way of knowing where `atomics` or your `cgfx` package is located.
