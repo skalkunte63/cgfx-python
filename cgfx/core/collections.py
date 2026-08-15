@@ -32,7 +32,7 @@ class Map[TKey, V](dict[TKey, V]):
     def __setitem__(m, key: TKey, value: V): super().__setitem__(m._keyOf(key), value)
     def __delitem__(m, key: TKey): super().__delitem__(m._keyOf(key))
     def __contains__(m, key: object) -> bool: return super().__contains__(m._keyOf(key))
-    def __iter__(m) -> Iterator[TKey]: yield from m.keys()
+    def __iter__(m) -> Iterator[TKey]: iter(m.keys())
     def __reversed__(m) -> Iterator[TKey]: return map(lambda k: k.val, super().__reversed__())
 
     def get(m, key: TKey, default: V | None = None) -> V | None:
@@ -42,22 +42,22 @@ class Map[TKey, V](dict[TKey, V]):
         return super().pop(m._keyOf(key), default)
 
     def popitem(m) -> tuple[TKey, V]:
-        return super().popitem()
+        k, v= super().popitem()
+        return k.val, v
 
     def setdefault(m, key: TKey, default: V | None = None) -> V:
         return super().setdefault(m._keyOf(key), default)
 
     def update(m, *args, **kwargs):
         # noinspection PyCallingNonCallable
-        def parsekey(k: TKey | str) -> TKey: return asType[TKey](k) or TKey(k)
+        def parseKey(k: TKey | str) -> TKey: return asType[TKey](k) or TKey(k)
         super().update({*m._xform(args)})
-        super().update((m._keyOf(parsekey(k)), v) for k,v in kwargs.items())
+        super().update((m._keyOf(parseKey(k)), v) for k,v in kwargs.items())
 
-    def keys(m) -> Iterable[TKey]:
-        yield from map(lambda k: k.val, super().keys())
+    def keys(m) -> Iterable[TKey]: return (k.val for k in [*super().keys()])
 
     def items(m) -> Iterable[tuple[TKey, V]]:
-        yield from map(lambda kv: (kv[0].val,kv[1]), super().items())
+        return ((k.val,v) for k,v in super().items())
 
     @classmethod
     def fromkeys(cls, iterable: Iterable[TKey], value: V | None = None) -> 'Map[TKey, V]':
@@ -72,17 +72,18 @@ class Map[TKey, V](dict[TKey, V]):
     def _xform(m, args):
         for arg in args:
             match arg:
-                case tuple() as k,v: yield m._keyOf(k), v
-                case dict() as d: yield from ((m._keyOf(k), v) for k,v in d.items())
+                case tuple() as k,v if istype(k, TKey): yield m._keyOf(k), v
+                case dict() as d: yield from ((m._keyOf(k), v) for k,v in d.items() if istype(k, TKey))
 
     class _Key:
         def __init__(m, key: TKey, keyid: Any): m.val= key; m.id= keyid
-        def __eq__(m, other): return istype(other, Map._Key) and m.id == other.id
+        def __eq__(m, other): return istype(other, type(m)) and m.id == other.id
         def __ne__(m, other): return not m.__eq__(other)
         def __hash__(m): return hash(m.id)
 
 
 
+#TODO: This needs more attention for concurrency and to support Iterable
 @generictype
 class ConcurrentDict[K, V]:
     """
@@ -100,7 +101,7 @@ class ConcurrentDict[K, V]:
     class _Segment:
         def __init__(m):
             m.lock = threading.RLock()
-            m.data: dict[K, V] = {}
+            m.data: Map[K, V] = Map[K,V]() #{}
 
     def _getSegment(m, key: K) -> _Segment:
         return m._segments[hash(key) % m._concurrencyLevel]

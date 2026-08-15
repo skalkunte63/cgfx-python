@@ -15,13 +15,21 @@ class TestMap(unittest.TestCase):
         self.assertEqual(m.get("a"), 1)
         self.assertEqual(m.get("b", 2), 2)
         self.assertTrue("a" in m)
-        
+
     def test_map_pop(self):
         m = Map[str, int](a=1, b=2)
         self.assertEqual(m.pop("a"), 1)
         self.assertNotIn("a", m)
         self.assertEqual(m.pop("c", 3), 3)
-        
+        self.assertEqual(m.popitem(), ('b',2))
+
+        m = Map({'a': 1, 'b': 2})
+        self.assertEqual(type(m), Map[str,int])
+        self.assertEqual(m.pop("a"), 1)
+        self.assertNotIn("a", m)
+        self.assertEqual(m.pop("c", 3), 3)
+        self.assertEqual(m.popitem(), ('b',2))
+
     def test_map_setdefault(self):
         m = Map[str, int]()
         self.assertEqual(m.setdefault("a", 1), 1)
