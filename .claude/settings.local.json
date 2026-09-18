@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(python -c \"import cgfx.core.generics as g; print\\(g._amendFnClosure\\)\")",
+      "PowerShell(py -3.14 -m pytest tests/core/test_generics.py -q)",
+      "PowerShell(& \"C:\\\\Users\\\\sentinel\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" -m unittest tests.core.test_generics_extended 2>&1)"
+    ]
+  }
+}

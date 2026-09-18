@@ -5,7 +5,7 @@ import typing
 import cgfx
 from ctypes import ArgumentError
 from functools import reduce
-from types import GenericAlias
+from types import GenericAlias, FunctionType as function
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, TypeVar, Generic
 from builtins import isinstance as istype
@@ -76,8 +76,9 @@ def _amendClosures(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[t
     for name, v in _editMembers(new_cls, srcCls, mappings): setattr(new_cls, name, v)
     return new_cls
 
-def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> Iterable[tuple[str, Any]]:
-    from types import FunctionType as function, CellType
+def _amendFnClosure(func: function, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> function:
+    """Remakes func with its closure cells remapped per mappings; returns func unchanged when nothing is remapped."""
+    from types import CellType
 
     def amendCell(cell: CellType) -> CellType:
         from .types import typename
@@ -92,23 +93,24 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
 
         return new_cell
 
-    def amendFn(func: function) -> function:
-        if not istype(func, function) or not func.__closure__: return func
+    if not istype(func, function) or not func.__closure__ or not mappings: return func
 
-        def onErr(err: Exception): raise TypeError(f"Error realizing function '{fmt(func)}'") from err
+    def onErr(err: Exception): raise TypeError(f"Error realizing function '{fmt(func)}'") from err
 
-        new_closure = Try(lambda: tuple(map(amendCell, func.__closure__)), onErr= onErr)
-        if new_closure == func.__closure__: return func
+    new_closure = Try(lambda: tuple(map(amendCell, func.__closure__)), onErr= onErr)
+    if new_closure == func.__closure__: return func
 
-        new_func = types.FunctionType(func.__code__, func.__globals__, func.__name__, func.__defaults__, new_closure, func.__kwdefaults__)
-        new_func.__module__ = func.__module__
-        new_func.__annotations__ = func.__annotations__
-        new_func.__doc__ = func.__doc__
-        return new_func
+    new_func = function(func.__code__, func.__globals__, func.__name__, func.__defaults__, new_closure, func.__kwdefaults__)
+    new_func.__module__ = func.__module__
+    new_func.__annotations__ = func.__annotations__
+    new_func.__doc__ = func.__doc__
+    return new_func
+
+def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> Iterable[tuple[str, Any]]:
 
     def amendFns(*funcs: function, factory: Callable[..., Any]= None):
         factory= factory or (lambda *args: unique(args))
-        amended = tuple(map(amendFn, funcs))
+        amended = tuple(_amendFnClosure(f, mappings) for f in funcs)
         return factory(*amended) if amended != funcs else None
 
     def amendMember(mbr):

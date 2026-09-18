@@ -71,9 +71,28 @@ def generic_func(f):
 
     return factory
 
+## THIS IS THE LATEST!
+def generic_fn(f):
+    from cgfx.core.generics import _amendFnClosure,_TypeMapping,get_params
+    if not (tvars := get_params(f)): return f # probably should throw
+
+    class factory[T]:
+        def __class_getitem__(cls, item):
+            _T = get_args(super().__class_getitem__(item))[0]
+            map= _TypeMapping(tvars, _T)
+            new_f= _amendFnClosure(f, map)
+            return lambda *args, **kwargs: new_f(*args, **kwargs)
+
+    return factory
+
 @generic_func
 def cheek(T: type, x: object):
     return x if isinstance(x, T) else None
+
+@generic_fn
+def cheeky[S](x:str):
+    trace << f"cheeky: {x} for type: {S}"
+    return x
 
 class Outer:
     class Inner:
