@@ -4,6 +4,7 @@ import importlib.metadata as meta
 import sys
 import os
 import multiprocessing
+from builtins import isinstance as istype
 from collections import namedtuple
 from collections.abc import Callable
 from dis import dis
@@ -72,16 +73,20 @@ def generic_func(f):
     return factory
 
 ## THIS IS THE LATEST!
-def generic_fn(f):
+def genericfunc(f):
     from cgfx.core.generics import _amendFnClosure,_TypeMapping,get_params
     if not (tvars := get_params(f)): return f # probably should throw
+    argc= len(tvars)
 
-    class factory[T]:
-        def __class_getitem__(cls, item):
-            _T = get_args(super().__class_getitem__(item))[0]
-            map= _TypeMapping(tvars, _T)
-            new_f= _amendFnClosure(f, map)
-            return lambda *args, **kwargs: new_f(*args, **kwargs)
+    class factory[*Ts]:
+        impl_cache = {}  # TODO: make thread safe for concurrent operations
+
+        def __class_getitem__(cls, types):
+            args = types if istype(types, tuple) else (types,)
+            if fn := cls.impl_cache.get(args, None): return fn
+            if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
+            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            return fn
 
     return factory
 
@@ -89,10 +94,16 @@ def generic_fn(f):
 def cheek(T: type, x: object):
     return x if isinstance(x, T) else None
 
-@generic_fn
-def cheeky[S](x:str):
-    trace << f"cheeky: {x} for type: {S}"
+@genericfunc
+def cheeky[S, T](x:S):
+    if not istype(x, S): return None
+    trace << f"cheeky: {x} for types: {S} and {T}"
     return x
+
+# ADD to generics.py
+@genericfunc
+def As[T](obj: T):
+    return obj if istype(obj, T) else None
 
 class Outer:
     class Inner:
