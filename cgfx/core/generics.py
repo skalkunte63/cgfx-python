@@ -21,7 +21,17 @@ type_cache = {} #TODO: make thread safe for concurrent operations
 # defined for internal use; To avoid importing cgfx.strings
 def fmt(o): return cgfx.strings.formatAsLine(o)
 
-def generictype(cls):
+def get_args(cls: type) -> tuple[type, ...]:
+    return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
+
+def get_params(cls: type) -> tuple[TypeVar, ...]:
+    return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
+
+def generictype(obj):
+    """A decorator applied to a generic object to enable strong-typed realization."""
+    return _generictype(obj) if istype(obj, type) else _genericfunction(obj)
+
+def _generictype(cls):
     """A decorator applied to a generic class to enable strong-typed realization."""
     if not _isParameterizedType(cls): raise TypeError(f"{fmt(cls)} is not a generic type, '@generictype' is not applicable")
 
@@ -30,11 +40,21 @@ def generictype(cls):
     if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
     return cls
 
-def get_args(cls: type) -> tuple[type, ...]:
-    return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
+def _genericfunction(f):
+    if not istype(f, function) or not (tvars := get_params(f)): raise TypeError(f"{fmt(f)} is not a generic type or function, '@generic' is not applicable")
+    argc= len(tvars)
 
-def get_params(cls: type) -> tuple[TypeVar, ...]:
-    return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
+    class factory[*Ts]:
+        impl_cache = {}  # TODO: make thread safe for concurrent operations
+
+        def __class_getitem__(cls, types):
+            args = types if istype(types, tuple) else (types,)
+            if fn := cls.impl_cache.get(args, None): return fn
+            if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
+            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            return fn
+
+    return factory
 
 def realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | None = None):
     from .types import getOuterClass, enumOuterClasses, typename
@@ -175,6 +195,9 @@ def _isUnrealizedGeneric(cls: type) -> bool:
     if not _isParameterizedType(cls): return False
     return not (args:= get_args(cls)) or any((istype(a, TypeVar) or _isUnrealizedGeneric(a)) for a in args)
 
+@generictype
+def AsType[T](obj: T):
+    return obj if istype(obj, T) else None
 
 class _TypeMapping(Iterable[tuple[TypeVar, type]]):
     type ArgType= type | TypeVar | GenericAlias

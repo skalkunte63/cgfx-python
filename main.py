@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from cgfx.core import trace, Try
 from cgfx.core.stacks import getMyCaller
 from cgfx.core import types as core_types
-from cgfx.core.generics import generictype, get_args
+from cgfx.core.generics import generictype, get_args, AsType
 from cgfx.core.atomics import Atomic
 from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
 from cgfx.core.collections import Map
@@ -73,35 +73,31 @@ def generic_func(f):
     return factory
 
 ## THIS IS THE LATEST!
-def genericfunc(f):
-    from cgfx.core.generics import _amendFnClosure,_TypeMapping,get_params
-    if not (tvars := get_params(f)): return f # probably should throw
-    argc= len(tvars)
+# def genericfunc(f):
+#     from cgfx.core.generics import _amendFnClosure,_TypeMapping,get_params
+#     if not (tvars := get_params(f)): return f # probably should throw
+#     argc= len(tvars)
+#
+#     class factory[*Ts]:
+#         impl_cache = {}  # TODO: make thread safe for concurrent operations
+#
+#         def __class_getitem__(cls, types):
+#             args = types if istype(types, tuple) else (types,)
+#             if fn := cls.impl_cache.get(args, None): return fn
+#             if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
+#             cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+#             return fn
+#
+#     return factory
 
-    class factory[*Ts]:
-        impl_cache = {}  # TODO: make thread safe for concurrent operations
-
-        def __class_getitem__(cls, types):
-            args = types if istype(types, tuple) else (types,)
-            if fn := cls.impl_cache.get(args, None): return fn
-            if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
-            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
-            return fn
-
-    return factory
-
-@generic_func
-def cheek(T: type, x: object):
-    return x if isinstance(x, T) else None
-
-@genericfunc
+@generictype
 def cheeky[S, T](x:S):
     if not istype(x, S): return None
     trace << f"cheeky: {x} for types: {S} and {T}"
     return x
 
 # ADD to generics.py
-@genericfunc
+@generictype
 def As[T](obj: T):
     return obj if istype(obj, T) else None
 
@@ -222,13 +218,6 @@ class MainShell(CommandShell):
 
     def disCmd(self, args: CmdArgs):
         cout << dis(self.classDef)
-
-    def projectCmd(self, args: CmdArgs):
-        val= cheek[ustr](ustr("Sunil"))
-        cout << f"Projected value: {val} (type: {type(val)})"
-
-        val= cheek[object]("Sunil")
-        cout << f"Projected value: {val} (type: {type(val)})"
 
     def stackCmd(self, args: CmdArgs):
         # import inspect
