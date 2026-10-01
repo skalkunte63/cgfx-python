@@ -1,11 +1,11 @@
 import threading
 from typing import Callable
 
-from .generics import generictype
+from .generics import generic
 from .types import defaultOf
 
 
-@generictype
+@generic
 class ThreadLocal[T]():
     """
     A container for thread-local values with support for default values.

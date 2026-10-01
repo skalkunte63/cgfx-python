@@ -27,7 +27,7 @@ def get_args(cls: type) -> tuple[type, ...]:
 def get_params(cls: type) -> tuple[TypeVar, ...]:
     return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
 
-def generictype(obj):
+def generic(obj):
     """A decorator applied to a generic object to enable strong-typed realization."""
     return _generictype(obj) if istype(obj, type) else _genericfunction(obj)
 
@@ -195,7 +195,7 @@ def _isUnrealizedGeneric(cls: type) -> bool:
     if not _isParameterizedType(cls): return False
     return not (args:= get_args(cls)) or any((istype(a, TypeVar) or _isUnrealizedGeneric(a)) for a in args)
 
-@generictype
+@generic
 def AsType[T](obj: T):
     return obj if istype(obj, T) else None
 

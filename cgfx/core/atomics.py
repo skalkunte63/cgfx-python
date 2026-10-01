@@ -3,10 +3,10 @@ import ctypes
 from ctypes import Structure
 from typing import ContextManager
 
-from .generics import generictype
+from .generics import generic
 
 
-@generictype
+@generic
 class Atomic[T]:
     """
     Atomic object wrapper for Python objects.

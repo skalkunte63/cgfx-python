@@ -3,7 +3,7 @@ import inspect
 
 from . import types
 from .errors import errors
-from .generics import generictype
+from .generics import generic
 
 from ..iterables import *
 from . import Try
@@ -11,7 +11,7 @@ from .threads import ThreadLocal
 from .atomics import Atomic
 from .types import defaultOf
 
-@generictype
+@generic
 class Lazy[TResult]():
     __slots__ = ("_result", "_tls")
 

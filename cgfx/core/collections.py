@@ -4,9 +4,9 @@ from builtins import isinstance as istype
 
 from .types import asType
 from ..iterables import first
-from ..core.generics import generictype
+from ..core.generics import generic
 
-@generictype
+@generic
 class Map[TKey, V](dict[TKey, V]):
     """ A subclass of dict that optionally accepts a keyid function to change the identity for keys.
 
@@ -84,7 +84,7 @@ class Map[TKey, V](dict[TKey, V]):
 
 
 #TODO: This needs more attention for concurrency and to support Iterable
-@generictype
+@generic
 class ConcurrentDict[K, V]:
     """
     A thread-safe dictionary implementation similar to .NET's ConcurrentDictionary.

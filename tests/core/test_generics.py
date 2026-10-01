@@ -1,10 +1,10 @@
 import unittest
-from cgfx.core.generics import generictype, type_cache, get_args
+from cgfx.core.generics import generic, type_cache, get_args
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
 from cgfx.strings import formatAsLine as fmt, format_as_table
 from cgfx.core import trace
 
-@generictype
+@generic
 class SimpleGeneric[T]:
     def get_type_name(self):
         return T.__name__
@@ -17,18 +17,18 @@ class SimpleGeneric[T]:
         return defaultOf[T]()
 
 
-@generictype
+@generic
 class BaseOuter[T]:
-    @generictype
+    @generic
     class BaseNestedInner[U]:
         def get_outer_t_name(self):
             return T.__name__
         def get_inner_u_name(self):
             return U.__name__
 
-@generictype
+@generic
 class NestedOuter[T](BaseOuter[T]):
-    @generictype
+    @generic
     class NestedInner[U]:
         def get_outer_t_name(self):
             return T.__name__
@@ -39,7 +39,7 @@ class NestedOuter[T](BaseOuter[T]):
     def get_t(cls):
         return T
 
-@generictype
+@generic
 class BaseGeneric[T]:
     def base_method(self):
         return T
@@ -48,9 +48,9 @@ class DerivedGeneric[S](BaseGeneric[S]):
     def derived_method(self):
         return S
 
-@generictype
+@generic
 class Test[T]:
-    @generictype
+    @generic
     class _nested[T]:
         def activate(m) -> T: return defaultOf[T]()
 
@@ -132,21 +132,21 @@ class TestGenerics(unittest.TestCase):
         trace << format_as_table(type_cache)
 
     def test_any_unsupported(self):
-        @generictype
+        @generic
         class Simple[T]: pass
         from typing import Any
         with self.assertRaisesRegex(TypeError, "should not have 'Any' type arguments"):
             Simple[Any] # type: ignore
 
     def test_wrong_arg_count(self):
-        @generictype
+        @generic
         class Simple[T]: pass
         from cgfx.core.generics import realizeGeneric
         with self.assertRaisesRegex(TypeError, "should have 1 type arguments"):
             realizeGeneric(Simple, (int, str))
 
     def test_already_realized(self):
-        @generictype
+        @generic
         class Simple[T]: pass
         realized = Simple[int]
         from cgfx.core.generics import realizeGeneric
@@ -154,9 +154,9 @@ class TestGenerics(unittest.TestCase):
             realizeGeneric(realized, int)
 
     def test_deeply_nested_realization(self):
-        @generictype
+        @generic
         class Outer[T]:
-            @generictype
+            @generic
             class Mid[U]:
                 def get_types(self):
                     return T, U
@@ -168,7 +168,7 @@ class TestGenerics(unittest.TestCase):
         self.assertEqual(inst.get_types(), (int, str))
 
     def test_class_and_static_methods_amendment(self):
-        @generictype
+        @generic
         class MemberTest[T]:
             @classmethod
             def create_t(cls):
@@ -184,15 +184,15 @@ class TestGenerics(unittest.TestCase):
         self.assertFalse(realized.is_t(1))
 
     def test_multi_level_inheritance_chains(self):
-        @generictype
+        @generic
         class Base[T]:
             def get_t(self): return T
 
-        @generictype
+        @generic
         class Mid[U](Base[U]):
             def get_u(self): return U
 
-        @generictype
+        @generic
         class Derived[V](Mid[V]):
             def get_v(self): return V
 
@@ -203,11 +203,11 @@ class TestGenerics(unittest.TestCase):
         self.assertEqual(inst.get_v(), int)
 
     def test_realized_base_inheritance(self):
-        @generictype
+        @generic
         class Base[T]:
             def get_t(self): return T
 
-        @generictype
+        @generic
         class PartialMid[U](Base[int]):
             def get_u(self): return U
 
@@ -231,7 +231,7 @@ class TestGenerics(unittest.TestCase):
         self.assertEqual(projector(5), 5)
         self.assertIsNone(projector("5"))
 
-@generictype
+@generic
 class DerivedGenericDecorated[S](BaseGeneric[S]):
     def derived_method(self):
         return S
@@ -248,7 +248,7 @@ class TestGenericsInheritance(unittest.TestCase):
         Note that class members that are not function objects are not yet fully supported by closure amendment, 
         but are expected to be supported.
         """
-        @generictype
+        @generic
         class ClassMemberTest[T]:
             TYPE = T  # This is a class attribute
             

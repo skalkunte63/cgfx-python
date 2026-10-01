@@ -22,16 +22,16 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from cgfx.core import trace, Try
 from cgfx.core.stacks import getMyCaller
 from cgfx.core import types as core_types
-from cgfx.core.generics import generictype, get_args, AsType
+from cgfx.core.generics import generic, get_args, AsType
 from cgfx.core.atomics import Atomic
 from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
 from cgfx.core.collections import Map
 
 Attr = namedtuple("_Attr", "Name Type Value")
 
-@generictype
+@generic
 class Test[T]:
-    @generictype
+    @generic
     class _nested[Q]:
         def activate(m) -> T: return defaultOf[T]()
 
@@ -90,14 +90,14 @@ def generic_func(f):
 #
 #     return factory
 
-@generictype
+@generic
 def cheeky[S, T](x:S):
     if not istype(x, S): return None
     trace << f"cheeky: {x} for types: {S} and {T}"
     return x
 
 # ADD to generics.py
-@generictype
+@generic
 def As[T](obj: T):
     return obj if istype(obj, T) else None
 
@@ -109,9 +109,9 @@ class Outer:
         return self.Inner()
 
 
-@generictype
+@generic
 class BaseOuter[T]:
-    @generictype
+    @generic
     class BaseNestedInner[U]:
         def get_outer_t_name(self):
             return T.__name__
@@ -120,9 +120,9 @@ class BaseOuter[T]:
             return U.__name__
 
 
-@generictype
+@generic
 class NestedOuter[T](BaseOuter[T]):
-    @generictype
+    @generic
     class NestedInner[U]:
         def get_outer_t_name(self):
             return T.__name__
