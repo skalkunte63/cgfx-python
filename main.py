@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 from cgfx.core import trace, Try
 from cgfx.core.stacks import getMyCaller
 from cgfx.core import types as core_types
-from cgfx.core.generics import generic, get_args, AsType
+from cgfx.core.generics import generic, get_args
 from cgfx.core.atomics import Atomic
 from cgfx.core.types import getMetaclass, getBases, getInterfaces, asType, getMemberValues, nameOf, getOuterClass, enumOuterClasses, getHierarchy, defaultOf, typename
 from cgfx.core.collections import Map
@@ -64,13 +64,13 @@ class projectAs[T]:
         _T= get_args(super().__class_getitem__(item))[0]
         return lambda x: x if isinstance(x, _T) else None
 
-def generic_func(f):
-    class factory[T]:
-        def __class_getitem__(cls, item):
-            _T = get_args(super().__class_getitem__(item))[0]
-            return lambda *args, **kwargs: f(_T, *args, **kwargs)
-
-    return factory
+# def generic_func(f):
+#     class factory[T]:
+#         def __class_getitem__(cls, item):
+#             _T = get_args(super().__class_getitem__(item))[0]
+#             return lambda *args, **kwargs: f(_T, *args, **kwargs)
+#
+#     return factory
 
 ## THIS IS THE LATEST!
 # def genericfunc(f):
@@ -176,21 +176,6 @@ class MainShell(CommandShell):
         cout << format_as_table(type_cache)
 
     def testCmd(self, args: CmdArgs):
-        # ttt= Test[complex]()
-        # res = ttt.make()
-        # cout << f"Make result: {res} (type: {typing.get_args(type(ttt))})"
-        #
-        # ttType= Test[complex]
-        # assert isinstance(ttt, Test)
-        # # noinspection PyTypeHints
-        # assert isinstance(ttt, Test[complex])
-        # assert type(ttt) is Test[complex]
-        # # noinspection PyTypeHints
-        # assert not isinstance(ttt, Test[ustr])
-        #
-        # x= make[ustr]()
-        # cout << f"Make result: {x} (type: {type(x)})"
-
         obj= Test2[complex]()
 
         cout << dumpObj(obj)

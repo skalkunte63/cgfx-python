@@ -15,6 +15,8 @@ from ..iterables import flatmap, first, unique
 
 #TODO: Add support for more generic type parameters like: Ellipsis, TypeVarTuple, etc.
 #TODO: Add type parameter default support, possible covariance and contravariance.
+#TODO: Realization should preserve and update TypeVar references in annotations
+#TODO: Support @generic on class methods with independent TypeVars
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
@@ -28,39 +30,14 @@ def get_params(cls: type) -> tuple[TypeVar, ...]:
     return tuple(flatmap(getattr(cls, "__type_params__", ()) or getattr(cls, "__parameters__", ())))
 
 def generic(obj):
-    """A decorator applied to a generic object to enable strong-typed realization."""
-    return _generictype(obj) if istype(obj, type) else _genericfunction(obj)
+    """A decorator applied to a generic class or function to enable strong-typed realization."""
+    return _makeGenerictype(obj) if istype(obj, type) else _makeGenericfunc(obj)
 
-def _generictype(cls):
-    """A decorator applied to a generic class to enable strong-typed realization."""
-    if not _isParameterizedType(cls): raise TypeError(f"{fmt(cls)} is not a generic type, '@generictype' is not applicable")
-
-    #TODO: Arrange a default __new__ so instantiating an unrealized generic either throws, or maps type args to 'object'
-    setattr(cls, "__class_getitem__", classmethod(realizeGeneric))
-    if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
-    return cls
-
-def _genericfunction(f):
-    if not istype(f, function) or not (tvars := get_params(f)): raise TypeError(f"{fmt(f)} is not a generic type or function, '@generic' is not applicable")
-    argc= len(tvars)
-
-    class factory[*Ts]:
-        impl_cache = {}  # TODO: make thread safe for concurrent operations
-
-        def __class_getitem__(cls, types):
-            args = types if istype(types, tuple) else (types,)
-            if fn := cls.impl_cache.get(args, None): return fn
-            if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
-            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
-            return fn
-
-    return factory
-
-def realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | None = None):
+def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | None = None):
     from .types import getOuterClass, enumOuterClasses, typename
     if not _isUnrealizedGeneric(cls): raise TypeError(f"{cls.__name__} is already realized or not supported")
 
-    def realizeBase(base: type) -> type: return realizeGeneric(base, mapping) if _isUnrealizedGeneric(base) else base
+    def realizeBase(base: type) -> type: return _realizeGeneric(base, mapping) if _isUnrealizedGeneric(base) else base
 
     mapping= _TypeMapping(cls).resolveArgs(args) # NOTE: 'args' should match the spec: _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
     cls= _get_generic_origin(cls)
@@ -91,6 +68,34 @@ def realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | N
     trace << f"<End> Realized {fmt(new_cls)}"
 
     return new_cls
+
+def _makeGenerictype(cls):
+    """A decorator applied to a generic class to enable strong-typed realization."""
+    if not _isParameterizedType(cls): raise TypeError(f"{fmt(cls)} is not a generic type, '@generic' is not applicable")
+
+    #TODO: Arrange a default __new__ so instantiating an unrealized generic either throws, or maps type args to 'object'
+    setattr(cls, "__class_getitem__", classmethod(_realizeGeneric))
+    if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
+    return cls
+
+#TODO: Ensure support for static class methods and possibly other native callables
+def _makeGenericfunc(f):
+    if not istype(f, function) or not (tvars := get_params(f)): raise TypeError(f"{fmt(f)} is not a generic function, '@generic' is not applicable")
+    argc= len(tvars)
+
+    class factory[*Ts]:
+        impl_cache = {}  # TODO: make thread safe for concurrent operations
+
+        def __class_getitem__(cls, types: type | tuple[type, ...]):
+            args = types if istype(types, tuple) else (types,)
+            if fn := cls.impl_cache.get(args, None): return fn
+            if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
+            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            return fn
+
+        def __new__(cls, *args, **kwargs): raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s)")
+
+    return factory
 
 def _amendClosures(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[type | TypeVar, type]]= None) -> type:
     for name, v in _editMembers(new_cls, srcCls, mappings): setattr(new_cls, name, v)
@@ -195,10 +200,6 @@ def _isUnrealizedGeneric(cls: type) -> bool:
     if not _isParameterizedType(cls): return False
     return not (args:= get_args(cls)) or any((istype(a, TypeVar) or _isUnrealizedGeneric(a)) for a in args)
 
-@generic
-def AsType[T](obj: T):
-    return obj if istype(obj, T) else None
-
 class _TypeMapping(Iterable[tuple[TypeVar, type]]):
     type ArgType= type | TypeVar | GenericAlias
 
@@ -257,7 +258,7 @@ class _NestedType:
         m.__module__= nested.__module__
 
     def __dir__(m): return dir(m._nested)
-    def __getitem__(m, args): return realizeGeneric(m._nested, args, m._enclosing)
+    def __getitem__(m, args): return _realizeGeneric(m._nested, args, m._enclosing)
     def __repr__(m): return f"_NestedType({m._nested.__qualname__}, enclosing={m._enclosing.__name__})"
     def __getattribute__(m, name): return object.__getattribute__(m, name) if name in ("_nested", "_enclosing","__qualname__") else getattr(m._nested, name)
     def __getattr__(m, name): return getattr(m._nested, name)

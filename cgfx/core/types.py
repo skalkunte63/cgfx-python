@@ -4,34 +4,23 @@ from functools import reduce
 from types import MemberDescriptorType, FunctionType, CodeType, GenericAlias
 from collections.abc import Iterable, Callable
 from typing import get_type_hints, Annotated, get_origin, Generator, Any, TypeVar
-from ctypes import ArgumentError
 import typing
 import annotationlib
 import sys
 
-from . import Try, trace
+from . import Try
+from .generics import generic
 
 
-class asType[T]:
-    """A type casting function that returns None if its sole argument is not of the specified type."""
+@generic
+def asType[T](obj: Any) -> T | None:
+    return obj if istype(obj, T) else None
 
-    impl_cache = {}  # TODO: make thread safe for concurrent operations
-
-    # Placeholder definition for static type checking to see this as a callable
-    def __call__(self, value: Any) -> T | None: raise NotImplementedError
-    def __new__(cls, *args, **kwargs): raise ArgumentError("asType must be invoked with type arguments, e.g. asType[int](obj)")
-
-    def __class_getitem__(cls, typ: type[T]) -> Callable[[Any], T | None]:
-        if func := asType.impl_cache.get(typ, None): return func
-
-        T: type= typing.get_args(super().__class_getitem__(typ))[0] # validates args
-
-        assert typ is T
-
-        def _asType(value: Any) -> T | None: return value if istype(value, T) else None
-
-        asType.impl_cache[typ]= _asType
-        return _asType #TODO enrich with annotations/type hints
+@generic
+def defaultOf[T]() -> T | None:
+    if istype(T, GenericAlias): return defaultOf[T.__origin__]()
+    if T in (int, str, bool, float, list, dict, set, tuple, complex): return T()
+    return T.__default_of__() if hasattr(T, '__default_of__') else None
 
 def nameOf(obj: Any) -> str:
     if name:= getattr(obj, "__qualname__", ''): return name;
@@ -118,15 +107,6 @@ def getReturnType(func: Callable[..., Any], default: type|None = None) -> type |
 #     if v is None or def_value is None: return v
 #     typ= type(def_value)
 #     return AsType[typ](v) or Try(typ, v, onErr=lambda _: def_value)
-
-class defaultOf[T]:
-    def __class_getitem__(cls, types):
-        t= typing.get_args(super().__class_getitem__(types))[0]
-
-        if istype(t, GenericAlias): t= t.__origin__
-        if t in (int, str, bool, float, list, dict, set, tuple, complex): return lambda: t()
-        if hasattr(t, '__default_of__'): return t.__default_of__
-        return lambda: None
 
 # TODO: Optimize
 def calcSizeof(obj: Any, dump: Callable[[str], None] = None) -> int:

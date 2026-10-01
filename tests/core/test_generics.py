@@ -141,17 +141,15 @@ class TestGenerics(unittest.TestCase):
     def test_wrong_arg_count(self):
         @generic
         class Simple[T]: pass
-        from cgfx.core.generics import realizeGeneric
         with self.assertRaisesRegex(TypeError, "should have 1 type arguments"):
-            realizeGeneric(Simple, (int, str))
+            Simple[int,str]
 
     def test_already_realized(self):
         @generic
         class Simple[T]: pass
         realized = Simple[int]
-        from cgfx.core.generics import realizeGeneric
         with self.assertRaisesRegex(TypeError, "is already realized or not supported"):
-            realizeGeneric(realized, int)
+            realized[int]
 
     def test_deeply_nested_realization(self):
         @generic
