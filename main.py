@@ -138,6 +138,7 @@ class MyKey:
     def __init__(self, value: TypeVar):
         self.value = value
 
+
 # noinspection PyStatementEffect
 class MainShell(CommandShell):
     EnvVar = namedtuple("EnvVar", "Name Value")

@@ -1,8 +1,7 @@
 import sys
-import re
+#import re
 import types
 import typing
-import cgfx
 from ctypes import ArgumentError
 from functools import reduce
 from types import GenericAlias, FunctionType as function
@@ -21,8 +20,12 @@ from ..iterables import flatmap, first, unique
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
-# defined for internal use; To avoid importing cgfx.strings
-def fmt(o): return cgfx.strings.formatAsLine(o)
+# defined for internal use; rebinds itself to cgfx.strings.formatAsLine on first call.
+# A load-time import would be circular: cgfx.strings -> cgfx.core.types -> cgfx.core.generics
+def fmt(*args, **kwargs):
+    global fmt
+    from ..strings import formatAsLine as fmt
+    return fmt(*args, **kwargs)
 
 def get_args(cls: type) -> tuple[type, ...]:
     return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
@@ -154,7 +157,8 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
         included= select or (lambda s: True)
         for name in filter(included, cls.__dict__): yield name, cls.__dict__[name]
 
-    amendableNames = r"^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$"
+    #amendableNames = r"^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$"
+    excludedNames= {"__origin__", "__args__", "__orig_class__", "__type_params__"}
     srcCls= srcCls or new_cls
 
     # When new_cls does not inherit from srcCls, need to map refs to srcCls to new_cls in any method closures
@@ -162,7 +166,8 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
     if not issubclass(new_cls, srcCls): mappings = [(srcCls, new_cls), *(mappings or [])]
     if not mappings: return
 
-    for mbrName, mbr in membersOf(srcCls, lambda name: bool(re.match(amendableNames, name))):
+    # for mbrName, mbr in membersOf(srcCls, lambda name: bool(re.match(amendableNames, name))):
+    for mbrName, mbr in membersOf(srcCls, lambda name: name not in excludedNames):
         if (newMbr:= amendMember(mbr)) and newMbr is not mbr: yield mbrName, newMbr
 
 

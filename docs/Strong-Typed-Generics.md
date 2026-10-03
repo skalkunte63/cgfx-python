@@ -38,18 +38,16 @@ Amended member kinds:
 *   **Properties**: `property` getters, setters, and deleters are specialized.
 *   **Nested Classes**: Both generic and plain nested classes (see §4).
 
-**Member-name filter.** Amendment is applied to members matching `^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$` — that is, every non-dunder name (including `_private` and name-mangled `__mangled`), plus this explicit dunder whitelist:
-
-`__call__`, `__eq__`, `__format__`, `__ge__`, `__gt__`, `__init__`, `__le__`, `__lt__`, `__ne__`, `__repr__`, `__slots__`, `__str__`
-
-Dunders outside that list are **not** amended and will still see the raw `TypeVar` at runtime. This notably includes `__new__`, `__hash__`, the iteration protocol (`__iter__`, `__next__`), the container protocol (`__len__`, `__getitem__`, `__setitem__`, `__contains__`), the context-manager protocol (`__enter__`, `__exit__`), and the arithmetic dunders (`__add__`, ...). Where such a method needs the concrete type, delegate to a helper with an amendable name:
+**Member coverage.** Amendment is applied to **every** member of the class: ordinary names, `_private` and name-mangled `__mangled` names, and all dunders alike. `__new__`, `__hash__`, the iteration protocol (`__iter__`, `__next__`), the container protocol (`__len__`, `__getitem__`, `__setitem__`, `__contains__`), the context-manager protocol (`__enter__`, `__exit__`), and the arithmetic dunders (`__add__`, ...) all see the concrete type.
 
 ```python
 @generic
 class Box[T]:
-    def _default(m): return T()        # amended
-    def __iter__(m): yield m._default() # not amended -> delegate
+    def _default(m): return T()   # amended
+    def __iter__(m): yield T      # also amended - no delegation needed
 ```
+
+The one exception is the set of realization traits injected by `_realizeGeneric` itself — `__origin__`, `__args__`, `__orig_class__`, and `__type_params__` — which `_editMembers` skips via an explicit exclusion set. These hold types and tuples rather than closures, so there is nothing to amend, and amending them is actively harmful: `__origin__` holds the *unrealized* generic definition, which `amendMember` would wrap in a `_NestedType` descriptor, corrupting `_get_generic_origin` (and with it the `type_cache` key) for every generic that inherits from another generic. Keep the exclusion set as an exclusion set — do not widen amendment to cover these names.
 
 **Example**:
 ```python
@@ -151,13 +149,13 @@ These reflect the state of `generics.py` and mirror its own `#TODO` list.
 **Members not covered by amendment**
 *   **Class-level attributes**: a plain assignment such as `TYPE = T` is not a closure and is left as the raw `TypeVar`. Expose the parameter through a method or property instead.
 *   **Annotations**: `__annotations__` still contain the original `TypeVar`s; only closure cells are rewritten. Runtime annotation inspection sees `T`, not `int`.
-*   **Non-whitelisted dunders**: see the list in §2.
+*   **Realization traits**: `__origin__`, `__args__`, `__orig_class__`, and `__type_params__` are excluded by design — see §2.
 *   **Non-function callables**: only plain functions, `classmethod`, `staticmethod`, and `property` are recognized; other descriptors and native callables pass through untouched.
 
 **Other caveats**
 *   **Unrealized instantiation is permitted**: `G()` succeeds and leaves `T` as a `TypeVar` rather than raising or defaulting to `object`.
 *   **Thread safety**: neither `type_cache` nor a function's `impl_cache` is synchronized; concurrent first-realization of the same type is unguarded.
-*   **`cgfx.strings` must be imported**: the module's internal `fmt()` resolves `cgfx.strings.formatAsLine` lazily, and class realization always formats a trace line. Since `cgfx/__init__.py` is empty, realizing a generic *class* in a process that has not imported `cgfx.strings` (directly or transitively) fails with `AttributeError: module 'cgfx' has no attribute 'strings'`. Generic *functions* are unaffected.
+*   **Deferred `cgfx.strings` binding**: the module's internal `fmt()` cannot import `cgfx.strings.formatAsLine` at load time, because that would be circular (`cgfx.strings` -> `cgfx.core.types` -> `cgfx.core.generics`). It is therefore a stub that rebinds itself to `formatAsLine` on first call. The only residual constraint is that the first `fmt()` call must not occur while `cgfx.strings` is itself mid-import; no in-tree code path realizes a generic class during that window.
 
 #### 9. Errors Reference
 
@@ -188,4 +186,4 @@ In-tree consumers of this mechanism include `Atomic[T]` (`core/atomics.py`), `Th
 
 ### Summary
 
-The `@generic` decorator transforms Python's "erased" generics into **reified generics** for both classes and functions. By amending closures and automatically specializing inheritance hierarchies and nested types, it bridges the gap between static type definitions and runtime execution, allowing generic parameter symbols to behave as real type variables. Support currently centers on PEP 695 classes and functions with plain `TypeVar` parameters; variadic parameters, parameter defaults, bound enforcement, variance, annotation rewriting, and non-whitelisted dunders remain open.
+The `@generic` decorator transforms Python's "erased" generics into **reified generics** for both classes and functions. By amending closures and automatically specializing inheritance hierarchies and nested types, it bridges the gap between static type definitions and runtime execution, allowing generic parameter symbols to behave as real type variables. Support currently centers on PEP 695 classes and functions with plain `TypeVar` parameters; variadic parameters, parameter defaults, bound enforcement, variance, and annotation rewriting remain open.
