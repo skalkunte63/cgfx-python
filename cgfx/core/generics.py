@@ -17,6 +17,7 @@ from ..iterables import flatmap, first, unique
 #TODO: Add type parameter default support, possible covariance and contravariance.
 #TODO: Realization should preserve and update TypeVar references in annotations
 #TODO: Support @generic on class methods with independent TypeVars
+#TODO: Generic funcs should have a realized name perhaps.
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
