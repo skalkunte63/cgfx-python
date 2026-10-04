@@ -1,7 +1,8 @@
 import sys
-#import re
 import types
 import typing
+import builtins
+import pkgutil
 from ctypes import ArgumentError
 from functools import reduce
 from types import GenericAlias, FunctionType as function
@@ -20,12 +21,20 @@ from ..iterables import flatmap, first, unique
 
 type_cache = {} #TODO: make thread safe for concurrent operations
 
-# defined for internal use; rebinds itself to cgfx.strings.formatAsLine on first call.
-# A load-time import would be circular: cgfx.strings -> cgfx.core.types -> cgfx.core.generics
-def fmt(*args, **kwargs):
-    global fmt
-    from ..strings import formatAsLine as fmt
-    return fmt(*args, **kwargs)
+# 'fmt' is internal to this module. It is installed into a module-private __builtins__ rather
+# than into module globals, so it resolves as a bare name throughout this file but is not
+# reachable as cgfx.core.generics.fmt and cannot be imported from this module.
+# It rebinds itself to cgfx.strings.formatAsLine on first call; a load-time import would be
+# circular: cgfx.strings -> cgfx.core.types -> cgfx.core.generics
+def _fmt(*args, **kwargs):
+    formatAsLine= __builtins__["fmt"] = pkgutil.resolve_name("cgfx.strings:formatAsLine")
+    return formatAsLine(*args, **kwargs)
+
+# NOTE: must precede every 'def' below -- a function captures its builtins when it is created,
+# so anything defined before this point would not see 'fmt'. vars(builtins) is a snapshot;
+# names added to the real builtins after this line are not visible in this module.
+globals()["__builtins__"] = {**vars(builtins), "fmt": _fmt}
+del _fmt
 
 def get_args(cls: type) -> tuple[type, ...]:
     return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
@@ -74,7 +83,6 @@ def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | 
     return new_cls
 
 def _makeGenerictype(cls):
-    """A decorator applied to a generic class to enable strong-typed realization."""
     if not _isParameterizedType(cls): raise TypeError(f"{fmt(cls)} is not a generic type, '@generic' is not applicable")
 
     #TODO: Arrange a default __new__ so instantiating an unrealized generic either throws, or maps type args to 'object'
@@ -157,7 +165,7 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
         included= select or (lambda s: True)
         for name in filter(included, cls.__dict__): yield name, cls.__dict__[name]
 
-    #amendableNames = r"^(?!__).*|^__(?:call|eq|format|ge|gt|init|le|lt|ne|repr|slots|str)__$"
+    # The following attributes are types assigned during realization and should not be further amended.
     excludedNames= {"__origin__", "__args__", "__orig_class__", "__type_params__"}
     srcCls= srcCls or new_cls
 
@@ -166,7 +174,6 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
     if not issubclass(new_cls, srcCls): mappings = [(srcCls, new_cls), *(mappings or [])]
     if not mappings: return
 
-    # for mbrName, mbr in membersOf(srcCls, lambda name: bool(re.match(amendableNames, name))):
     for mbrName, mbr in membersOf(srcCls, lambda name: name not in excludedNames):
         if (newMbr:= amendMember(mbr)) and newMbr is not mbr: yield mbrName, newMbr
 
