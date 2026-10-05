@@ -2,7 +2,7 @@ import sys
 import types
 import typing
 import builtins
-import pkgutil
+from pkgutil import resolve_name
 from ctypes import ArgumentError
 from functools import reduce
 from types import GenericAlias, FunctionType as function
@@ -24,17 +24,16 @@ type_cache = {} #TODO: make thread safe for concurrent operations
 # 'fmt' is internal to this module. It is installed into a module-private __builtins__ rather
 # than into module globals, so it resolves as a bare name throughout this file but is not
 # reachable as cgfx.core.generics.fmt and cannot be imported from this module.
-# It rebinds itself to cgfx.strings.formatAsLine on first call; a load-time import would be
-# circular: cgfx.strings -> cgfx.core.types -> cgfx.core.generics
-def _fmt(*args, **kwargs):
-    formatAsLine= __builtins__["fmt"] = pkgutil.resolve_name("cgfx.strings:formatAsLine")
-    return formatAsLine(*args, **kwargs)
+# The shim replaces itself with cgfx.strings.formatAsLine on first call -- __setitem__ returns
+# None, so 'or' always falls through to the call. Resolving at load time would be circular:
+# cgfx.strings -> cgfx.core.types -> cgfx.core.generics
+# NOTE: must precede every 'def' below -- a function captures its builtins when it is created, so
+# anything defined above this line would not see 'fmt'. vars(builtins) is a snapshot; names added
+# to the real builtins afterwards are not visible in this module.
+fmt: Callable[...,str] # Placeholder symbol declaration for internal function
 
-# NOTE: must precede every 'def' below -- a function captures its builtins when it is created,
-# so anything defined before this point would not see 'fmt'. vars(builtins) is a snapshot;
-# names added to the real builtins after this line are not visible in this module.
-globals()["__builtins__"] = {**vars(builtins), "fmt": _fmt}
-del _fmt
+globals()["__builtins__"] = {**vars(builtins),
+    "fmt": lambda *args, **kwargs: __builtins__.__setitem__("fmt", (fn := resolve_name("cgfx.strings:formatAsLine"))) or fn(*args, **kwargs)}
 
 def get_args(cls: type) -> tuple[type, ...]:
     return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
