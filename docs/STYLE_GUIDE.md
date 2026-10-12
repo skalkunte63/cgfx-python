@@ -56,6 +56,7 @@ This document defines the coding standards and idiomatic patterns preferred for 
 *   **Local Variables and Parameters**: Use camelCase for all local variables and function/method parameters (e.g., `cmdArgs`, `shellName`).
 *   **Internal Helpers**: Prefix internal helper functions and variables with a single underscore `_` (e.g., `_to_single_string`).
 *   **Private Members**: Use double underscores `__` for name mangling when preventing inheritance overrides is necessary.
+*   **Builtin Aliases**: Import the isinstance function from builtins as 'istype'
 
 #### 7. Dependencies and Imports
 *   **Direct vs. Package Imports**: Modules within the same package should generally be exposed via the package's `__init__.py` to allow simplified imports (e.g., `from cgfx.shell import CmdArgs`).

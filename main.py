@@ -298,12 +298,12 @@ def enable_ansi_escape_sequences():
     """Enables Virtual Terminal Processing in the Windows Console."""
     if sys.platform == "win32":
         kernel32 = ctypes.windll.kernel32
-        # ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
         # STD_OUTPUT_HANDLE = -11
         handle = kernel32.GetStdHandle(-11)
         mode = ctypes.c_uint()
         if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+            kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
 
 def main():
     enable_ansi_escape_sequences()
