@@ -177,8 +177,8 @@ class MainShell(CommandShell):
 
 
     def arrayCmd(self, args: CmdArgs):
-        from cgfx.core.memory import AlignedArray
-        arr= AlignedArray[MyKey](10)
+        from cgfx.core.atomics import AtomicArray
+        arr= AtomicArray[MyKey](10)
         obj= MyKey(TypeVar('Z'))
         arr[0]= obj
         cout << f"Size of {type(arr)} is {core_types.calcSizeof(arr)}"

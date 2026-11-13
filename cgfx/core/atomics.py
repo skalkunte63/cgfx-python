@@ -1,10 +1,12 @@
 import atomics
 import ctypes
-from typing import ContextManager
+import ctypes.util
+import os
+from typing import ContextManager, Iterator
 from builtins import isinstance as istype
 from ctypes import _SimpleCData as CData
 
-from . import Try
+from . import Try, types
 from .generics import generic
 
 
@@ -67,6 +69,9 @@ class Atomic[T]:
     @property
     def value(m) -> T | None: return m()
 
+    @value.setter
+    def value(m, value: T | None): m.swap(value)
+
     @property
     def _holdsRef(m) -> bool: return istype(m._atom, Atomic._Ref)
 
@@ -123,4 +128,107 @@ class Atomic[T]:
         _DecRef(addr)
 
     def __call__(m) -> T:
-        return m.change(None, None)  #
+        return m.change(None, None)
+
+
+################################################################################
+@generic
+class AtomicArray[T]:
+    """
+    An array of Python objects allocated with machine word alignment.
+    Uses platform-specific aligned allocation to ensure memory boundaries.
+    """
+    __slots__ = ("_ptr", "_size", "_data")
+
+    def __init__(m, size: int):
+        m._size, m._ptr, m._data = size, 0, None
+
+        m._ptr = m._allocate(size * ctypes.sizeof(ctypes.c_void_p))
+        m._data = (ctypes.py_object * size).from_address(m._ptr) # Create a ctypes array[py_object] view over the allocated memory
+
+        m.clear()
+
+    def swapitem(m, index: int, value: T) -> T:
+        return m._atomicref(index).swap(value)
+
+    def changeitem(m, index: int, fromVal: T, toVal: T) -> T:
+        return m._atomicref(index).change(fromVal, toVal)
+
+    def clear(m):
+        default = types.defaultOf[T]()
+        for i in range(m._size): m[i] = default
+
+    def __getitem__(m, index: int) -> T: return m._atomicref(index)()
+    def __setitem__(m, index: int, value: T): m._atomicref(index).value= value
+
+    def __len__(m) -> int: return m._size
+
+    def __iter__(m) -> Iterator[T]:
+        for i in range(m._size):
+            yield m[i]
+
+    def __del__(m):
+        # We must explicitly clear the objects in the array to decrement their refcounts
+        # before we free the underlying memory.
+        if not m._ptr: return
+
+        m.clear()
+        del m._data
+
+        m._free(m._ptr)
+
+    @property
+    def address(m) -> int:
+        """The memory address of the first element in the array."""
+        return m._ptr
+
+    def __repr__(m) -> str: return f"{types.nameOf(type(m))}({m._size})"
+
+    def _atomicref(m, index: int) -> Atomic[T]:
+        if not 0 <= index < m._size:
+            raise IndexError(f"Array index {index} out of range [0, {m._size})")
+
+        ptr= ctypes.cast(m._ptr + index * ctypes.sizeof(ctypes.py_object), ctypes.POINTER(ctypes.py_object))
+        return Atomic[T](ptr)
+
+    @staticmethod
+    def _allocate(size: int) -> int:
+        alignment = ctypes.sizeof(ctypes.c_void_p)
+        if os.name == 'nt':
+            # Windows: _aligned_malloc
+            ucrtbase = ctypes.windll.ucrtbase
+            _malloc = ucrtbase._aligned_malloc
+            _malloc.restype = ctypes.c_void_p
+            _malloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+            ptr = _malloc(size, alignment)
+            if not ptr:
+                raise MemoryError(f"Failed to allocate {size} bytes with {alignment} alignment")
+            ctypes.memset(ptr, 0, size)
+            return ptr
+        else:
+            # POSIX: posix_memalign
+            libc_name = ctypes.util.find_library("c")
+            libc = ctypes.CDLL(libc_name)
+            ptr = ctypes.c_void_p()
+            res = libc.posix_memalign(ctypes.byref(ptr), alignment, size)
+            if res != 0:
+                raise MemoryError(f"posix_memalign failed with error {res}")
+            ctypes.memset(ptr.value, 0, size)
+            return ptr.value
+
+    @staticmethod
+    def _free(ptr: int):
+        if not ptr:
+            return
+        if os.name == 'nt':
+            # Windows: _aligned_free
+            ucrtbase = ctypes.windll.ucrtbase
+            _afree = ucrtbase._aligned_free
+            _afree.argtypes = [ctypes.c_void_p]
+            _afree(ptr)
+        else:
+            # POSIX: free
+            libc_name = ctypes.util.find_library("c")
+            libc = ctypes.CDLL(libc_name)
+            libc.free(ctypes.c_void_p(ptr))
+

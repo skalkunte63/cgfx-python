@@ -2,7 +2,8 @@ import sys
 import ctypes
 
 import pytest
-from cgfx.core.atomics import Atomic
+from cgfx.core.atomics import Atomic, AtomicArray
+from cgfx.core.ustr import ustr
 import threading
 
 def test_atomic_obj_init():
@@ -344,3 +345,206 @@ def test_atomic_lshift_operator():
     d = c << 40
     assert d == 30
     assert c.value == 40
+
+def test_atomic_array_alignment():
+    size = 10
+    word_size = ctypes.sizeof(ctypes.c_void_p)
+    
+    # Test alignment (machine word)
+    arr = AtomicArray[object](size)
+    assert arr.address % word_size == 0
+    assert len(arr) == size
+
+def test_atomic_array_lifecycle():
+    class Trace:
+        deleted = False
+        def __del__(self):
+            Trace.deleted = True
+
+    obj = Trace()
+    arr = AtomicArray[Trace](1)
+    arr[0] = obj
+
+    assert arr[0] is obj
+
+    # Remove reference to obj and arr
+    obj = None
+    assert not Trace.deleted
+
+    del arr
+    # At this point, the object should be eligible for deletion
+    import gc
+    gc.collect()
+    assert Trace.deleted
+
+def test_atomic_array_iteration():
+    arr = AtomicArray[int](3)
+    arr[0] = 1
+    arr[1] = 2
+    arr[2] = 3
+    
+    assert list(arr) == [1, 2, 3]
+
+def test_atomic_array_changeitem():
+    arr = AtomicArray[int](3)
+    # default value for int is 0
+    assert arr[0] == 0
+    
+    # Successful change from default
+    old = arr.changeitem(0, 0, 100)
+    assert old == 0
+    assert arr[0] == 100
+    
+    # Successful change from 100 to 200
+    old = arr.changeitem(0, 100, 200)
+    assert old == 100
+    assert arr[0] == 200
+    
+    # Failed change (wrong fromVal)
+    old = arr.changeitem(0, 100, 300)
+    assert old == 200 # returns actual current value
+    assert arr[0] == 200 # stays at 200
+
+def test_atomic_array_concurrency():
+    import threading
+    import random
+    
+    size = 10
+    iterations = 500
+    num_threads = 4
+    arr = AtomicArray[int](size)
+    attempts = Atomic[int](0)
+    
+    # We want to verify that multiple threads can safely increment values in the array
+    # using changeitem (Compare-and-Swap).
+    
+    def worker():
+        for _ in range(iterations):
+            # Pick a random index to increment
+            idx = random.randint(0, size - 1)
+            while True:
+                # Track total attempts to prove contention
+                attempts.inc()
+                current = arr[idx]
+                # Try to increment atomically
+                if arr.changeitem(idx, current, current + 1) == current:
+                    break
+                # If changeitem returns something else, another thread beat us to it,
+                # so we retry with the new current value.
+
+    threads = [threading.Thread(target=worker) for _ in range(num_threads)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    
+    # The total sum should be exactly num_threads * iterations
+    assert sum(arr) == num_threads * iterations
+    
+    # If there was any contention, attempts should be > total successful increments
+    # Note: On some systems/runs it might be equal if no contention occurred by chance,
+    # but with 4 threads and 10 slots it's highly likely.
+    # In test_atomic_obj_thread_safety it is also asserted.
+    assert attempts.value > num_threads * iterations
+
+def test_atomic_array_concurrency_different_indices():
+    import threading
+    
+    size = 100
+    arr = AtomicArray[int](size)
+    
+    def worker(start_idx, count):
+        for i in range(start_idx, start_idx + count):
+            arr[i] = i
+            
+    num_threads = 4
+    chunk_size = size // num_threads
+    threads = []
+    for i in range(num_threads):
+        t = threading.Thread(target=worker, args=(i * chunk_size, chunk_size))
+        threads.append(t)
+        t.start()
+        
+    for t in threads: t.join()
+    
+    for i in range(size):
+        assert arr[i] == i
+
+def test_atomic_array_ustr_iteration():
+    arr = AtomicArray[ustr](3)
+    arr[0] = ustr("A")
+    arr[1] = ustr("B")
+    arr[2] = ustr("C")
+    
+    assert list(arr) == ["a", "b", "c"]
+    assert all(isinstance(x, ustr) for x in arr)
+    assert arr[0] == "A"
+    assert arr[0] is not "A" # Should be ustr object
+
+def test_atomic_array_ustr_changeitem():
+    arr = AtomicArray[ustr](3)
+    # default value for ustr is ustr.Empty
+    assert arr[0] == ""
+    assert arr[0] is ustr.Empty
+    
+    # Successful change from default
+    val1 = ustr("Value1")
+    old = arr.changeitem(0, ustr.Empty, val1)
+    assert old is ustr.Empty
+    assert arr[0] is val1
+    
+    # Successful change from val1 to val2
+    val2 = ustr("Value2")
+    old = arr.changeitem(0, val1, val2)
+    assert old is val1
+    assert arr[0] is val2
+    
+    # Failed change (wrong fromVal)
+    val3 = ustr("Value3")
+    old = arr.changeitem(0, val1, val3)
+    assert old is val2 # returns actual current value
+    assert arr[0] is val2 # stays at val2
+
+def test_atomic_array_ustr_concurrency():
+    import threading
+    import random
+    
+    size = 10
+    iterations = 500
+    num_threads = 4
+    arr = AtomicArray[ustr](size)
+    attempts = Atomic[int](0)
+    
+    # Verify that multiple threads can safely update ustr objects in the array
+    def worker():
+        for _ in range(iterations):
+            idx = random.randint(0, size - 1)
+            while True:
+                attempts.inc()
+                current = arr[idx]
+                
+                # Simulate a shared counter represented as ustr
+                try:
+                    next_val = ustr(str(int(current) + 1)) if current != "" else ustr("1")
+                except ValueError:
+                    next_val = ustr("1")
+
+                if arr.changeitem(idx, current, next_val) is current:
+                    break
+
+    threads = [threading.Thread(target=worker) for _ in range(num_threads)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    
+    # The total sum of integers in the array should be num_threads * iterations
+    total = sum(int(x) if x != "" else 0 for x in arr)
+    assert total == num_threads * iterations
+    assert attempts.value > num_threads * iterations
+
+def test_atomic_array_repr():
+    from cgfx.core.types import nameOf
+    a = AtomicArray[int](10)
+    expected_name = nameOf(type(a))
+    assert repr(a) == f"{expected_name}(10)"
+    
+    b = AtomicArray[str](5)
+    expected_name_b = nameOf(type(b))
+    assert repr(b) == f"{expected_name_b}(5)"
