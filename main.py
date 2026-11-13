@@ -2,8 +2,10 @@ import inspect
 import importlib
 import importlib.metadata as meta
 import sys
+import ctypes
 import os
 import multiprocessing
+import threading
 from builtins import isinstance as istype
 from collections import namedtuple
 from collections.abc import Callable
@@ -59,46 +61,14 @@ class Sample[T]:
     def __init__(self, value: T):
         self.value = value
 
-class projectAs[T]:
-    def __class_getitem__(cls, item):
-        _T= get_args(super().__class_getitem__(item))[0]
-        return lambda x: x if isinstance(x, _T) else None
-
-# def generic_func(f):
-#     class factory[T]:
-#         def __class_getitem__(cls, item):
-#             _T = get_args(super().__class_getitem__(item))[0]
-#             return lambda *args, **kwargs: f(_T, *args, **kwargs)
-#
-#     return factory
-
-## THIS IS THE LATEST!
-# def genericfunc(f):
-#     from cgfx.core.generics import _amendFnClosure,_TypeMapping,get_params
-#     if not (tvars := get_params(f)): return f # probably should throw
-#     argc= len(tvars)
-#
-#     class factory[*Ts]:
-#         impl_cache = {}  # TODO: make thread safe for concurrent operations
-#
-#         def __class_getitem__(cls, types):
-#             args = types if istype(types, tuple) else (types,)
-#             if fn := cls.impl_cache.get(args, None): return fn
-#             if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
-#             cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
-#             return fn
-#
-#     return factory
-
 @generic
 def cheeky[S, T](x:S):
     if not istype(x, S): return None
     trace << f"cheeky: {x} for types: {S} and {T}"
     return x
 
-# ADD to generics.py
 @generic
-def As[T](obj: T):
+def As[T](obj: Any) -> T | None:
     return obj if istype(obj, T) else None
 
 class Outer:
@@ -138,13 +108,50 @@ class MyKey:
     def __init__(self, value: TypeVar):
         self.value = value
 
-
 # noinspection PyStatementEffect
 class MainShell(CommandShell):
     EnvVar = namedtuple("EnvVar", "Name Value")
     Module = namedtuple("Module", "Name Path")
 
     def gcCmd(self, args: CmdArgs):
+        N= 5
+        TZ= ctypes.py_object
+        LPTZ= type(ctypes.pointer(TZ()))
+        c_arr= (TZ*N)()
+        default = ustr('xxx')# TZ(None)
+        for i in range(c_arr._length_):
+            c_arr[i] = TZ(default)
+
+        assert c_arr[0] is default
+        # assert c_arr[1] is default
+        cout << f"Ref Count: {sys.getrefcount(default)}"
+
+        ptr= ctypes.cast(ctypes.byref(c_arr, 2 * ctypes.sizeof(TZ)), LPTZ)
+        atom= Atomic(ptr); atom.swap(ustr('yyy'))
+        cout << [*c_arr] #cout << [c_arr[2]] #
+        cout <<f"\n---------PTR---------\n{dumpObj(ptr)}"
+        cout <<f"\n---------ARR---------\n{dumpObj(c_arr)}"
+        cout <<f"\n---------ITEM---------\n{dumpObj(c_arr[0])}"
+        cout <<f"\n---------ATOM---------\n{dumpObj(atom)}"
+
+        #atom= None
+        #uint= ctypes.addressof(ptr.contents) + ctypes.sizeof(TZ)
+        #next= ctypes.cast(ctypes.addressof(ptr.contents) + ctypes.sizeof(TZ), LPTZ)
+
+        sz= ctypes.sizeof(ptr._type_)
+        next= ctypes.cast(ctypes.byref(ptr.contents, sz), LPTZ)
+        atom= Atomic(next); atom.swap(ustr('99'))
+        cout << [*c_arr] #cout << [c_arr[2], c_arr[3]] # cout << [*c_arr]
+        #cout << [*c_arr]
+        for i in range(c_arr._length_): c_arr[i] = None
+        cout << [*c_arr] #cout << [c_arr[2], c_arr[3]] # cout << [*c_arr]
+        cout << f"Ref Count: {sys.getrefcount(default)} Default: '{default}'"
+        c_arr= None
+        cout << f"Ref Count: {sys.getrefcount(default)} Default: '{default}'"
+        # import gc
+        # gc.collect()
+
+    def sizeCmd(self, args: CmdArgs):
         o= ustr("Sunil")
         cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
         o= Atomic[int](3)
@@ -169,8 +176,15 @@ class MainShell(CommandShell):
         cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
 
 
-        # import gc
-        # gc.collect()
+    def arrayCmd(self, args: CmdArgs):
+        from cgfx.core.memory import AlignedArray
+        arr= AlignedArray[MyKey](10)
+        obj= MyKey(TypeVar('Z'))
+        arr[0]= obj
+        cout << f"Size of {type(arr)} is {core_types.calcSizeof(arr)}"
+        cout << f"Refs {sys.getrefcount(arr[0])}"
+        #cout << f"Refs {sys.getrefcount(arr[0])}; obj refs:{sys.getrefcount(obj)}"
+        cout << [*arr]
 
     def genericsCmd(self, args: CmdArgs):
         from cgfx.core.generics import type_cache
@@ -201,6 +215,9 @@ class MainShell(CommandShell):
 
             def create(m):
                 return m.make()
+
+    def beepCmd(self, args: CmdArgs):
+        threading.Timer(1.0, lambda: cout << "beep").start()
 
     def disCmd(self, args: CmdArgs):
         cout << dis(self.classDef)
@@ -291,8 +308,8 @@ class MainShell(CommandShell):
 #     def __instancecheck__(meta, instance: Any) -> bool: return super().__instancecheck__(instance)
 
 
-import sys
-import ctypes
+# import sys
+# import ctypes
 
 def enable_ansi_escape_sequences():
     """Enables Virtual Terminal Processing in the Windows Console."""
