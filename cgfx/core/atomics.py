@@ -7,7 +7,7 @@ from typing import ContextManager, Iterator
 from builtins import isinstance as istype
 from ctypes import _SimpleCData as CData
 
-from . import Try, types
+from . import Try, types, trace
 from .generics import generic
 
 
@@ -19,10 +19,22 @@ _supportedCodes = "bBhHiIlLqQ?O"
 _IncRef = ctypes.PYFUNCTYPE(None, ctypes.c_void_p)(("Py_IncRef", ctypes.pythonapi))
 _DecRef = ctypes.PYFUNCTYPE(None, ctypes.c_void_p)(("Py_DecRef", ctypes.pythonapi))
 
-_opsCache = {}
-def _getOps(width: int):
-    if width not in _opsCache: _opsCache[width] = Patomic.ops(width)
-    return _opsCache[width]
+_FP_LOAD    = [None] * 17
+_FP_XCHG    = [None] * 17
+_FP_CMPXCHG = [None] * 17
+_FP_INC_S   = [None] * 17
+_FP_DEC_S   = [None] * 17
+_FP_INC_U   = [None] * 17
+_FP_DEC_U   = [None] * 17
+
+def _ensure_cached(w: int):
+    if w <= 0 or w > 16 or _FP_LOAD[w] is not None: return
+    ops = Patomic.ops(w)
+    _FP_LOAD[w] = ops.fp_load
+    _FP_XCHG[w] = ops.xchg_ops.fp_exchange
+    _FP_CMPXCHG[w] = ops.xchg_ops.fp_cmpxchg_strong
+    _FP_INC_S[w], _FP_DEC_S[w] = ops.signed_ops.fp_fetch_inc, ops.signed_ops.fp_fetch_dec
+    _FP_INC_U[w], _FP_DEC_U[w] = ops.unsigned_ops.fp_fetch_inc, ops.unsigned_ops.fp_fetch_dec
 
 _SEQ_CST = atomics.MemoryOrder.SEQ_CST.value
 
@@ -65,15 +77,24 @@ class Atomic[T]:
         m._owned = istype(m._atom, Atomic.owned)
         m._holds_ref = m._atom._type_ in "OP"
         m._addr = ctypes.addressof(m._atom)
-        ops = _getOps(ctypes.sizeof(m._atom))
-        m._fp_load, m._fp_xchg, m._fp_cmpxchg = ops.fp_load, ops.xchg_ops.fp_exchange, ops.xchg_ops.fp_cmpxchg_strong
+
+        width = ctypes.sizeof(m._atom)
+        _ensure_cached(width)
+
+        m._fp_load = _FP_LOAD[width]
+        m._fp_xchg = _FP_XCHG[width]
+        m._fp_cmpxchg = _FP_CMPXCHG[width]
         m._buf_type = ctypes.c_void_p if m._holds_ref else type(m._atom)
 
         if not m._holds_ref:
-            arith = ops.signed_ops if (m._atom._type_ in _signedCodes) else ops.unsigned_ops
-            m._fp_inc, m._fp_dec = arith.fp_fetch_inc, arith.fp_fetch_dec
+            if m._atom._type_ in _signedCodes:
+                m._fp_inc, m._fp_dec = _FP_INC_S[width], _FP_DEC_S[width]
+            else:
+                m._fp_inc, m._fp_dec = _FP_INC_U[width], _FP_DEC_U[width]
         else:
             m._fp_inc = m._fp_dec = None
+
+        trace << f"[Warn ] {types.nameOf(type(m))}: buf_type: {m._buf_type}"
 
     @staticmethod
     def _targetTypeOf(ptr: ctypes._Pointer | T) -> type:
