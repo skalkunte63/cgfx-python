@@ -1,4 +1,5 @@
 import atomics
+from atomics._impl.patomic import Patomic
 import ctypes
 import ctypes.util
 import os
@@ -18,6 +19,13 @@ _supportedCodes = "bBhHiIlLqQ?O"
 _IncRef = ctypes.PYFUNCTYPE(None, ctypes.c_void_p)(("Py_IncRef", ctypes.pythonapi))
 _DecRef = ctypes.PYFUNCTYPE(None, ctypes.c_void_p)(("Py_DecRef", ctypes.pythonapi))
 
+_opsCache = {}
+def _getOps(width: int):
+    if width not in _opsCache: _opsCache[width] = Patomic.ops(width)
+    return _opsCache[width]
+
+_SEQ_CST = atomics.MemoryOrder.SEQ_CST.value
+
 @generic
 class Atomic[T]:
     """
@@ -26,7 +34,7 @@ class Atomic[T]:
     Object references are held as raw addresses in a c_void_p slot that owns one reference
     to the object it points to; the reference counting is done explicitly by the Atomic.
     """
-    __slots__ = ("_atom",)
+    __slots__ = ("_atom", "_addr", "_fp_xchg", "_fp_cmpxchg", "_fp_inc", "_fp_dec", "_fp_load", "_holds_ref", "_owned", "_buf_type")
 
     class _Ref(ctypes.c_void_p):
         """A slot holding the address of a Python object and owning one reference to it."""
@@ -54,6 +62,19 @@ class Atomic[T]:
         if istype(value, ctypes.py_object): value= Atomic._Ref.from_buffer(value)
         m._atom : CData = value if istype(value, CData) else Atomic.owned(value)
 
+        m._owned = istype(m._atom, Atomic.owned)
+        m._holds_ref = m._atom._type_ in "OP"
+        m._addr = ctypes.addressof(m._atom)
+        ops = _getOps(ctypes.sizeof(m._atom))
+        m._fp_load, m._fp_xchg, m._fp_cmpxchg = ops.fp_load, ops.xchg_ops.fp_exchange, ops.xchg_ops.fp_cmpxchg_strong
+        m._buf_type = ctypes.c_void_p if m._holds_ref else type(m._atom)
+
+        if not m._holds_ref:
+            arith = ops.signed_ops if (m._atom._type_ in _signedCodes) else ops.unsigned_ops
+            m._fp_inc, m._fp_dec = arith.fp_fetch_inc, arith.fp_fetch_dec
+        else:
+            m._fp_inc = m._fp_dec = None
+
     @staticmethod
     def _targetTypeOf(ptr: ctypes._Pointer | T) -> type:
         if not istype(ptr, ctypes._Pointer) or not ptr: return None
@@ -73,7 +94,7 @@ class Atomic[T]:
     def value(m, value: T | None): m.swap(value)
 
     @property
-    def _holdsRef(m) -> bool: return istype(m._atom, Atomic._Ref)
+    def _holdsRef(m) -> bool: return m._holds_ref
 
     def _idOf(m, o) -> int: return id(o) if m._holdsRef else int(o or 0)
 
@@ -82,40 +103,42 @@ class Atomic[T]:
         return ctypes.cast(addr, ctypes.py_object).value if addr else None
 
     def inc(m) -> T | None:
-        if m._holdsRef: raise NotImplementedError()
-        with m._view() as view: return view.fetch_inc()+1
+        if m._fp_inc is None: raise NotImplementedError()
+        res = m._buf_type()
+        m._fp_inc(m._addr, _SEQ_CST, ctypes.byref(res))
+        return res.value + 1
 
     def dec(m) -> T | None:
-        if m._holdsRef: raise NotImplementedError()
-        with m._view() as view: return view.fetch_dec()-1
+        if m._fp_dec is None: raise NotImplementedError()
+        res = m._buf_type()
+        m._fp_dec(m._addr, _SEQ_CST, ctypes.byref(res))
+        return res.value - 1
 
     def swap(m, toVal: T | None) -> T | None:
         toAddr = m._idOf(toVal)
         if m._holdsRef: _IncRef(toAddr)  # the slot's reference must exist before the address is published
 
-        with m._view() as view: oldAddr = view.exchange(toAddr)
+        desired, old = m._buf_type(toAddr), m._buf_type()
+        m._fp_xchg(m._addr, ctypes.byref(desired), _SEQ_CST, ctypes.byref(old))
 
-        old = m._toValue(oldAddr)
-        if m._holdsRef: _DecRef(oldAddr)  # the slot's reference to the old value was transferred to us
-        return old
+        oldVal = m._toValue(old.value)
+        if m._holdsRef: _DecRef(old.value)  # the slot's reference to the old value was transferred to us
+        return oldVal
 
     def change(m, fromVal: T | None, toVal: T | None) -> T | None:
         fromAddr, toAddr = m._idOf(fromVal), m._idOf(toVal)
         if m._holdsRef: _IncRef(toAddr)  # the slot's reference must exist before the address is published
 
-        with m._view() as view: res = view.cmpxchg_strong(fromAddr, toAddr)
+        expected, desired = m._buf_type(fromAddr), m._buf_type(toAddr)
+        ok = m._fp_cmpxchg(m._addr, ctypes.byref(expected), ctypes.byref(desired), _SEQ_CST, _SEQ_CST)
 
-        if not m._holdsRef: return m._toValue(res.expected)
-        if not res.success:
+        if not m._holdsRef: return m._toValue(expected.value)
+        if not ok:
             _DecRef(toAddr)  # toVal was not stored
-            return m._toValue(res.expected)
+            return m._toValue(expected.value)
 
         _DecRef(fromAddr)  # the slot's reference to fromVal was transferred to us; the caller still holds fromVal
         return fromVal
-
-    def _view(m) -> ContextManager:
-        signed = atomics.INT if (m._atom._type_ in _signedCodes) else atomics.UINT
-        return atomics.atomicview(m._atom, signed)
 
     def __lshift__(m, toVal: T | None) -> T | None: return m.swap(toVal)
     def __str__(m) -> str: return str(m.value)
@@ -123,12 +146,15 @@ class Atomic[T]:
     def __bool__(m): return bool(m.value)
     def __del__(m):
         # Only slots allocated by the Atomic own their reference; borrowed slots belong to their memory's owner
-        if not istype(atom := getattr(m, "_atom", None), Atomic.owned): return
+        if not getattr(m, "_owned", False): return
+        atom = m._atom
         addr, atom.value = atom.value, None
         _DecRef(addr)
 
     def __call__(m) -> T:
-        return m.change(None, None)
+        res = m._buf_type()
+        m._fp_load(m._addr, _SEQ_CST, ctypes.byref(res))
+        return m._toValue(res.value)
 
 
 ################################################################################
