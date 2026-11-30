@@ -182,7 +182,7 @@ The primary impact is that generic parameter symbols (`T`, `TResult`, etc.) beco
 3.  **True Specialization**: `type(obj)` returns a unique class like `Atomic[int]`, not the generic origin.
 4.  **Reflection**: `__name__` and `__repr__` accurately reflect the concrete types, and realized types are reachable from their module (which also makes instances picklable).
 
-In-tree consumers of this mechanism include `Atomic[T]` (`core/atomics.py`), `ThreadLocal[T]` (`core/threads.py`), `Lazy[TResult]` (`core/lazy.py`), `Map[TKey, V]` and `ConcurrentDict[K, V]` (`core/collections.py`), and the generic functions `asType[T]` and `defaultOf[T]` (`core/types.py`).
+In-tree consumers of this mechanism include `Atomic[T]` (`core/atomics.py`), `ThreadLocal[T]` (`core/threads.py`), `Lazy[TResult]` (`core/lazy.py`), `Map[TKey, V]` and `ConcurrentMap[K, V]` (`core/collections.py`), and the generic functions `asType[T]` and `defaultOf[T]` (`core/types.py`).
 
 ### Summary
 

@@ -2,6 +2,7 @@ import sys
 import types
 import typing
 import builtins
+import threading
 from pkgutil import resolve_name
 from ctypes import ArgumentError
 from functools import reduce
@@ -19,8 +20,6 @@ from ..iterables import flatmap, first, unique
 #TODO: Support @generic on class methods with independent TypeVars
 #TODO: Generic funcs should have a realized name perhaps.
 
-type_cache = {} #TODO: make thread safe for concurrent operations
-
 # 'fmt' is internal to this module. It is installed into a module-private __builtins__ rather
 # than into module globals, so it resolves as a bare name throughout this file but is not
 # reachable as cgfx.core.generics.fmt and cannot be imported from this module.
@@ -32,8 +31,52 @@ type_cache = {} #TODO: make thread safe for concurrent operations
 # to the real builtins afterwards are not visible in this module.
 fmt: Callable[...,str] # Placeholder symbol declaration for internal function
 
-globals()["__builtins__"] = {**vars(builtins),
-    "fmt": lambda *args, **kwargs: __builtins__.__setitem__("fmt", (fn := resolve_name("cgfx.strings:formatAsLine"))) or fn(*args, **kwargs)}
+globals()["__builtins__"] = {
+        **vars(builtins),
+        "fmt": lambda *args, **kwargs: __builtins__.__setitem__("fmt", (fn := resolve_name("cgfx.strings:formatAsLine"))) or fn(*args, **kwargs),
+        #"TypeCache": lambda *args, **kwargs: __builtins__.__setitem__("TypeCache", (fn := resolve_name("cgfx.core.collections:ConcurrentMap"))) or fn
+    }
+
+# generic_cache caches realized generic classes and functions.
+generic_cache : 'ConcurrentMap[tuple,type]|dict' = {}
+
+class _TypeCache:
+    """
+    Bootstrapping wrapper for generic_cache.
+
+    Ensures that generic_cache is upgraded to a concurrent map on first access.
+    """
+    __slots__ = ()
+    _cache_stage = threading.local()
+
+
+    def __getitem__(m, key):
+        return generic_cache.get(key, None)
+
+    def __setitem__(m, key, value):
+        if m._cache_stage: m.tryUpgrade()
+        generic_cache[key] = value
+
+    @classmethod
+    def getIsUpgrading(cls): return getattr(cls._cache_stage, 'value', False)
+
+    @classmethod
+    def setIsUpgrading(cls, value): cls._cache_stage.value= value
+
+    @classmethod
+    def tryUpgrade(cls) -> None:
+        global generic_cache
+
+        if type(generic_cache) is not dict or cls.getIsUpgrading(): return
+
+        cls.setIsUpgrading(True)
+        generic_cache = Try(lambda: resolve_name("cgfx.core.collections:ConcurrentMap")[tuple, type](generic_cache, 1024)) or generic_cache
+        cls.setIsUpgrading(False)
+
+        if type(generic_cache) is not dict:
+            cls._cache_stage= None
+            trace << f"<{threading.current_thread().name}> [Warn ] generic_cache upgraded"
+
 
 def get_args(cls: type) -> tuple[type, ...]:
     return tuple(typing.get_args(cls)) or (*flatmap(cls.__dict__.get("__args__", ())),)
@@ -51,11 +94,12 @@ def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | 
 
     def realizeBase(base: type) -> type: return _realizeGeneric(base, mapping) if _isUnrealizedGeneric(base) else base
 
+    typeCache= _TypeCache()
     mapping= _TypeMapping(cls).resolveArgs(args) # NOTE: 'args' should match the spec: _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
     cls= _get_generic_origin(cls)
     typeKey= (cls, mapping.args, outerType)
 
-    if res := type_cache.get(typeKey, None): return res
+    if res := typeCache[typeKey]: return res
 
     trace << f"<Begin> Realizing {cls.__name__}{mapping}; (outer: {fmt(outerType)})"
 
@@ -73,7 +117,8 @@ def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | 
             outerTypes= filter(_isParameterizedType, (outerType, *enumOuterClasses(outerType)))
             mapping= reduce(lambda m, ot:m.extend(_TypeMapping(ot)), outerTypes, mapping)
 
-        type_cache[typeKey] = _amendClosures(new_cls, baseCls, mapping)
+        typeCache[typeKey] = _amendClosures(new_cls, baseCls, mapping)
+
         #TODO: Remove this in favor of parsing the type name or evaluating it
         if module := sys.modules.get(cls.__module__): setattr(module, new_cls.__qualname__, new_cls) # To support cgfx.core.types.getOuterClass()
 
@@ -95,13 +140,14 @@ def _makeGenericfunc(f):
     argc= len(tvars)
 
     class factory[*Ts]:
-        impl_cache = {}  # TODO: make thread safe for concurrent operations
-
         def __class_getitem__(cls, types: type | tuple[type, ...]):
+            global generic_cache
             args = types if istype(types, tuple) else (types,)
-            if fn := cls.impl_cache.get(args, None): return fn
+            typeKey= (f, args, None)
+            if fn := generic_cache.get(args, None): return fn
             if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
-            cls.impl_cache[args]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            generic_cache[typeKey]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            fn.__args__= args
             return fn
 
         def __new__(cls, *args, **kwargs): raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s)")
@@ -274,4 +320,3 @@ class _NestedType:
     def __repr__(m): return f"_NestedType({m._nested.__qualname__}, enclosing={m._enclosing.__name__})"
     def __getattribute__(m, name): return object.__getattribute__(m, name) if name in ("_nested", "_enclosing","__qualname__") else getattr(m._nested, name)
     def __getattr__(m, name): return getattr(m._nested, name)
-

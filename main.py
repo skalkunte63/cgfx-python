@@ -8,11 +8,9 @@ import multiprocessing
 import threading
 from builtins import isinstance as istype
 from collections import namedtuple
-from collections.abc import Callable
 from dis import dis
 from inspect import classify_class_attrs, Attribute, ismethod, isroutine, isfunction, isclass
 from typing import TypeVar, Generic
-from types import GenericAlias
 
 import cgfx
 from cgfx.shell import CmdArgs, cout, chout, CommandShell
@@ -172,7 +170,7 @@ class MainShell(CommandShell):
         cout << f"Size of {type(o)} is {core_types.calcSizeof(o, trace.write)} -> {o.value}"
         cout << f"Size of {type(o)} after is {core_types.calcSizeof(o, trace.write)}"
 
-        o= cgfx.core.collections.ConcurrentDict[str, int]()
+        o= cgfx.core.collections.ConcurrentMap[str, int]()
         cout << f"Size of {type(o)} is {core_types.calcSizeof(o)}"
 
 
@@ -187,8 +185,9 @@ class MainShell(CommandShell):
         cout << [*arr]
 
     def genericsCmd(self, args: CmdArgs):
-        from cgfx.core.generics import type_cache
-        cout << format_as_table(type_cache)
+        from cgfx.strings import formatAsLine as fmt
+        from cgfx.core.generics import generic_cache
+        cout << format_as_table(Attr(k, fmt(type(v)), v) for k, v in generic_cache.items())
 
     def testCmd(self, args: CmdArgs):
         obj= Test2[complex]()

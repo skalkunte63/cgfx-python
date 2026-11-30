@@ -1,5 +1,7 @@
 import unittest
-from cgfx.core.generics import generic, type_cache, get_args
+from inspect import isfunction
+
+from cgfx.core.generics import generic, generic_cache, get_args
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
 from cgfx.strings import formatAsLine as fmt, format_as_table
 from cgfx.core import trace
@@ -128,8 +130,8 @@ class TestGenerics(unittest.TestCase):
         self.assertEqual(inst.get_outer_t_name(), "complex")
 
         from cgfx.core.generics import _isUnrealizedGeneric as isUnrealizedGeneric
-        self.assertTrue(all(not isUnrealizedGeneric(v) for k,v in type_cache.items()), "All cached generic types should be realized")
-        trace << format_as_table(type_cache)
+        self.assertTrue(all(isfunction(v) or not isUnrealizedGeneric(v) for k,v in generic_cache.items()), "All cached generic types should be realized")
+        trace << format_as_table(generic_cache)
 
     def test_any_unsupported(self):
         @generic
