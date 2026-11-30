@@ -2,7 +2,7 @@ import unittest
 import threading
 from typing import TypeVar
 
-from cgfx.core.collections import ConcurrentDict, Map
+from cgfx.core.collections import ConcurrentMap, Map
 from cgfx.core.ustr import ustr
 from cgfx.core.types import asType
 
@@ -85,9 +85,9 @@ class TestMap(unittest.TestCase):
         with self.assertRaises(KeyError):
             _ = m2["a"]
 
-class TestConcurrentDict(unittest.TestCase):
+class TestConcurrentMap(unittest.TestCase):
     def test_basic_ops(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         cd["a"] = 1
         self.assertEqual(cd["a"], 1)
         self.assertEqual(len(cd), 1)
@@ -97,7 +97,7 @@ class TestConcurrentDict(unittest.TestCase):
         self.assertEqual(len(cd), 0)
 
     def test_get_or_add(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         
         # Test add with value
         val1 = cd.GetOrAdd("a", 1)
@@ -114,7 +114,7 @@ class TestConcurrentDict(unittest.TestCase):
         self.assertEqual(cd["b"], 10)
 
     def test_add_or_update(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         
         # Test add
         val1 = cd.AddOrUpdate("a", 1, lambda k, old: old + 1)
@@ -126,13 +126,13 @@ class TestConcurrentDict(unittest.TestCase):
         self.assertEqual(cd["a"], 6)
 
     def test_try_add(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         self.assertTrue(cd.TryAdd("a", 1))
         self.assertFalse(cd.TryAdd("a", 2))
         self.assertEqual(cd["a"], 1)
 
     def test_try_update(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         cd["a"] = 1
         
         # Correct comparison value
@@ -146,10 +146,23 @@ class TestConcurrentDict(unittest.TestCase):
         # Non-existent key
         self.assertFalse(cd.TryUpdate("b", 1, 0))
 
+        # Direct update
+        oldlen= len(cd)
+        cd["a"] = 20
+        self.assertEqual(cd["a"], 20)
+        self.assertEqual(len(cd), oldlen)
+
     def test_try_remove(self):
-        cd = ConcurrentDict[str, int]()
+        cd = ConcurrentMap[str, int]()
         cd["a"] = 1
+        cd["b"] = None
         
+        success, val = cd.TryRemove("a", 2)
+        self.assertFalse(success)
+        self.assertIsNone(val)
+        self.assertTrue("a" in cd)
+        self.assertEqual(cd["a"], 1)
+
         success, val = cd.TryRemove("a")
         self.assertTrue(success)
         self.assertEqual(val, 1)
@@ -159,26 +172,137 @@ class TestConcurrentDict(unittest.TestCase):
         self.assertFalse(success)
         self.assertIsNone(val)
 
+        success, val = cd.TryRemove("b", 25)
+        self.assertFalse(success)
+        self.assertIsNone(val)
+        self.assertTrue("b" in cd)
+
+        success, val = cd.TryRemove("b", None)
+        self.assertTrue(success)
+        self.assertIsNone(val)
+        self.assertFalse("b" in cd)
+
     def test_concurrency(self):
-        cd = ConcurrentDict[int, int]()
+        cd = ConcurrentMap[int, int]()
         num_threads = 10
         ops_per_thread = 1000
-        
+
         def worker():
             for i in range(ops_per_thread):
                 cd.GetOrAdd(i, 0)
                 cd.AddOrUpdate(i, 1, lambda k, old: old + 1)
-        
+
         threads = [threading.Thread(target=worker) for _ in range(num_threads)]
         for t in threads: t.start()
         for t in threads: t.join()
-        
+
         for i in range(ops_per_thread):
             self.assertEqual(cd[i], num_threads)
 
+    def test_atomic_concurrency(self):
+        from cgfx.core.atomics import Atomic
+        cd = ConcurrentMap[int, Atomic[int]]()
+        num_threads = 10
+        ops_per_thread = 1000
+
+        def worker():
+            for i in range(ops_per_thread):
+                res= cd.AddOrUpdate(i, Atomic(1), lambda k, old: (old, old.inc())[0])
+                assert isinstance(res, Atomic)
+
+        threads = [threading.Thread(target=worker) for _ in range(num_threads)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+
+        for i in range(ops_per_thread):
+            self.assertEqual(cd[i].value, num_threads)
+
+    def test_init_with_data(self):
+        data = {"a": 1, "b": 2}
+        cd = ConcurrentMap[str, int](data)
+        self.assertEqual(len(cd), 2)
+        self.assertEqual(cd["a"], 1)
+        self.assertEqual(cd["b"], 2)
+
+    def test_init_with_list(self):
+        data = [("a", 1), ("b", 2)]
+        cd = ConcurrentMap[str, int](data)
+        self.assertEqual(len(cd), 2)
+        self.assertEqual(cd["a"], 1)
+        self.assertEqual(cd["b"], 2)
+
+    def test_getitem_not_found(self):
+        cd = ConcurrentMap[str, int]()
+        with self.assertRaises(KeyError):
+            _ = cd["missing"]
+
+    def test_get_default(self):
+        cd = ConcurrentMap[str, int]()
+        # Test with specified default
+        self.assertEqual(cd.get("missing", 42), 42)
+        # Current implementation raises KeyError if no default is provided
+        with self.assertRaises(KeyError):
+            cd.get("missing")
+
+    def test_factory(self):
+        cd = ConcurrentMap[str, int](factory=lambda k: len(k))
+        # get() should trigger factory
+        self.assertEqual(cd.get("abc"), 3)
+        self.assertEqual(cd["abcd"], 4)
+        self.assertEqual(len(cd), 2)
+
+    def test_factory_invalid(self):
+        # Test that passing a value as factory raises TypeError
+        with self.assertRaises(TypeError):
+            ConcurrentMap[str, int](factory=0)
+
+    def test_views(self):
+        data = {"a": 1, "b": 2}
+        cd = ConcurrentMap[str, int](data)
+        self.assertEqual(set(cd.keys()), {"a", "b"})
+        self.assertEqual(set(cd.values()), {1, 2})
+        # Items are returned as tuples
+        self.assertEqual(set(cd.items()), {("a", 1), ("b", 2)})
+
+    def test_clear(self):
+        cd = ConcurrentMap[str, int]({"a": 1, "b": 2})
+        self.assertEqual(len(cd), 2)
+        cd.clear()
+        self.assertEqual(len(cd), 0)
+        self.assertFalse("a" in cd)
+
+    def test_iter(self):
+        cd = ConcurrentMap[str, int]({"a": 1, "b": 2})
+        keys = set()
+        for k in cd:
+            keys.add(k)
+        self.assertEqual(keys, {"a", "b"})
+
+    def test_repr(self):
+        cd = ConcurrentMap[str, int]()
+        r = repr(cd)
+        self.assertTrue(r.startswith("ConcurrentMap"))
+        self.assertTrue(r.endswith("()"))
+
+    def test_delitem_not_found(self):
+        cd = ConcurrentMap[str, int]()
+        with self.assertRaises(KeyError):
+            del cd["missing"]
+
+    def test_large_resize(self):
+        # minCapacity=16 to trigger resizes earlier
+        cd = ConcurrentMap[int, int](minCapacity=16)
+        n = 1000
+        for i in range(n):
+            cd[i] = i
+        self.assertEqual(len(cd), n)
+        for i in range(n):
+            self.assertEqual(cd[i], i)
+
     def test_read_concurrency(self):
         """Verify that reads during heavy writes do not fail or return inconsistent data."""
-        cd = ConcurrentDict[int, int]()
+        from cgfx.core.atomics import Atomic
+        cd = ConcurrentMap[int, int]()
         num_writers = 5
         num_readers = 5
         ops_per_thread = 1000
@@ -188,7 +312,7 @@ class TestConcurrentDict(unittest.TestCase):
         def writer():
             try:
                 for i in range(ops_per_thread):
-                    cd.AddOrUpdate(i % 100, 1, lambda k, old: old + 1)
+                    cd.AddOrUpdate(i % 100, 1, lambda k, old: old+1)
             except Exception as e:
                 errors.append(e)
 
@@ -196,7 +320,7 @@ class TestConcurrentDict(unittest.TestCase):
             try:
                 while not stop_event.is_set():
                     # Perform various read operations
-                    _ = cd.Get(10)
+                    _ = cd.get(10,None)
                     _ = 10 in cd
                     _ = len(cd)
                     _ = [*cd]
@@ -214,20 +338,6 @@ class TestConcurrentDict(unittest.TestCase):
         for t in reader_threads: t.join()
 
         self.assertEqual(len(errors), 0, f"Encountered errors during read/write concurrency: {errors}")
-
-    def test_sharding_distribution(self):
-        """Verify that items are distributed across multiple segments."""
-        concurrencyLevel = 4
-        cd = ConcurrentDict[int, int](concurrencyLevel=concurrencyLevel)
-        
-        # Fill with some data
-        for i in range(100):
-            cd[i] = i
-            
-        # Check that segments are not all empty
-        segments_with_data = sum(1 for s in cd._segments if len(s.data) > 0)
-        self.assertGreater(segments_with_data, 1, "Data should be distributed across multiple segments")
-        self.assertEqual(len(cd), 100)
 
 if __name__ == '__main__':
     unittest.main()

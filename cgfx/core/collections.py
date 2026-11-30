@@ -1,10 +1,15 @@
-from typing import Callable, Iterator, Iterable, Any, TypeVar
-import threading
+from collections import namedtuple
+from collections.abc import Mapping, ItemsView, KeysView, ValuesView
+from typing import Callable, Iterator, Iterable, Any, TypeVar, Generic, Optional
+from inspect import isroutine
+from threading import current_thread
 from builtins import isinstance as istype
 
-from .types import asType
+from . import trace
+from .types import asType, nameOf
 from ..iterables import first
 from ..core.generics import generic
+from .atomics import Atomic, AtomicArray
 
 @generic
 class Map[TKey, V](dict[TKey, V]):
@@ -83,123 +88,264 @@ class Map[TKey, V](dict[TKey, V]):
 
 
 
-#TODO: This needs more attention for concurrency and to support Iterable
+# Internal sentinels for lock-free state management
+_Sentinel= namedtuple('_Sentinel','name')
+NIL= namedtuple('NIL','name') # Parameter default used to recognize unspecified arguments
+
+_NIL = NIL(None)
+_TOMBSTONE = _Sentinel("TOMBSTONE")  # Indicates a deleted item
+
+#TODO: All tests pass, but might still have rare access violations probably due to need of hazard pointers in Atomic[T]
+
 @generic
-class ConcurrentDict[K, V]:
+class ConcurrentMap[K, V](Mapping[K, V]):
     """
-    A thread-safe dictionary implementation similar to .NET's ConcurrentDictionary.
-    It provides atomic operations for adding, updating, and retrieving items.
+    A non-blocking dictionary implementation supporting multiple readers and writers.
+    Concurrent updates for a given key are atomic and do not block, even during a resize.
+    Any supplied factory lambdas may be used multiple times
     """
-    __slots__ = ("_concurrencyLevel", "_segments", "__weakref__")
+    __slots__ = ("_map", "_resizer", "_factory", "__weakref__")
 
-    def __init__(m, initialData: dict[K, V] | None = None, concurrencyLevel: int = 16):
-        m._concurrencyLevel = concurrencyLevel
-        m._segments = [m._Segment() for _ in range(concurrencyLevel)]
-        if initialData:
-            for k, v in initialData.items(): m[k] = v
-
-    class _Segment:
-        def __init__(m):
-            m.lock = threading.RLock()
-            m.data: Map[K, V] = Map[K,V]() #{}
-
-    def _getSegment(m, key: K) -> _Segment:
-        return m._segments[hash(key) % m._concurrencyLevel]
+    def __init__(m, initialData: dict[K, V] | Iterable[tuple[K, V]] | None = None, minCapacity: int = 64, *, factory: Callable[[K], V] | None = None):
+        m._map = Atomic[_AtomicMap[K,V]](_AtomicMap[K,V](data= initialData, size= minCapacity))
+        m._resizer= m._map().Resizer()
+        if factory is not None and not isroutine(factory): raise TypeError(f"Factory must be a function or lambda")
+        m._factory = factory
 
     def __getitem__(m, key: K) -> V:
-        return m._getSegment(key).data[key]
+        return m.get(key)
 
     def __setitem__(m, key: K, value: V):
-        s = m._getSegment(key)
-        with s.lock: s.data[key] = value
+        m._current(True).put(key, value)
 
     def __delitem__(m, key: K):
-        s = m._getSegment(key)
-        with s.lock: del s.data[key]
+        if not m.TryRemove(key)[0]: raise KeyError(key)
 
-    def __contains__(m, key: object) -> bool:
-        return key in m._getSegment(key).data
+    def __contains__(m, key: K) -> bool:
+        return key in m._current()
 
-    def __len__(m) -> int:
-        return sum(len(s.data) for s in m._segments)
+    def __len__(m) -> int: return len(m._map())
 
     def __iter__(m) -> Iterator[K]:
-        keys = []
-        for s in m._segments: keys.extend(s.data.keys())
-        return iter(keys)
+        for entry in m._map(): yield entry[0]
 
-    def Get(m, key: K, default: V | None = None) -> V | None:
-        return m._getSegment(key).data.get(key, default)
+    def get(m, key: K, default: V | None = _NIL) -> V | None:
+        if m._factory:
+            return m.GetOrAdd(key, m._factory)
 
-    def Clear(m):
-        for s in m._segments:
-            with s.lock: s.data.clear()
+        val, found = m._current().get(key)
+        if not found and default is _NIL: raise KeyError(key)
+        return val if found else default
 
-    def GetOrAdd(m, key: K, valueFactory: V | Callable[[K], V]) -> V:
-        """
-        Adds a key/value pair if the key does not already exist, 
-        or returns the existing value if the key exists.
-        """
-        s = m._getSegment(key)
-        with s.lock:
-            if key in s.data: return s.data[key]
-            value = valueFactory(key) if callable(valueFactory) else valueFactory
-            s.data[key] = value
-            return value
+    def keys(m) -> KeysView[K]: return KeysView(m)
 
-    def AddOrUpdate(m, key: K, addValue: V | Callable[[K], V], updateValueFactory: Callable[[K, V], V]) -> V:
-        """
-        Adds a key/value pair if the key does not already exist, 
-        or updates a key/value pair if the key already exists.
-        """
-        s = m._getSegment(key)
-        with s.lock:
-            if key in s.data:
-                newValue = updateValueFactory(key, s.data[key])
-            else:
-                newValue = addValue(key) if callable(addValue) else addValue
-            s.data[key] = newValue
-            return newValue
+    def values(m) -> ValuesView[V]:
+        class _ValuesView(ValuesView):
+            def __iter__(self):
+                for k, v in m._map(): yield v
+        return _ValuesView(m)
+
+    def items(m) -> Iterable[tuple[K, V]]:
+        for entry in m._map(): yield entry
+
+    def clear(m):
+        # Atomic clear by replacing the map
+        map= m._current(True)
+        m._map.value= _AtomicMap[K,V](size= map.capacity)
+
+    def GetOrAdd(m, key: K, addValue: V | Callable[[K], V]) -> V:
+        map= m._current(True)
+        val, good = map.get(key)
+        if good: return val
+
+        value = addValue(key) if isroutine(addValue) else addValue
+        if not istype(value, (V, None)): raise TypeError(f"Value must be of type {V} or None")
+
+        return map.put(key, value, only_if_absent=True)[0]
+
+    def AddOrUpdate(m, key: K, addValue: V | Callable[[K], V], updateValue: Callable[[K, V], V]) -> V:
+        map= m._current(True)
+
+        while True:
+            val, found= map.get(key)
+
+            if not found:
+                value = addValue(key) if isroutine(addValue) else addValue
+                result, good= map.put(key, value, only_if_absent=True)
+                if not good: continue
+                return result
+
+            if not isroutine(updateValue): return val
+
+            result, good= map.change_value(key, val, updateValue(key, val))
+            if good: return result
 
     def TryAdd(m, key: K, value: V) -> bool:
-        """
-        Attempts to add the specified key and value.
-        Returns True if the key/value pair was added successfully; otherwise, False.
-        """
-        s = m._getSegment(key)
-        with s.lock:
-            if key in s.data: return False
-            s.data[key] = value
-            return True
+        return m._current(True).put(key, value, only_if_absent=True)[1]
 
     def TryUpdate(m, key: K, newValue: V, comparisonValue: V) -> bool:
-        """
-        Compares the existing value for the specified key with a specified value, 
-        and if they are equal, updates the key with a third value.
-        """
-        s = m._getSegment(key)
-        with s.lock:
-            if key in s.data and s.data[key] == comparisonValue:
-                s.data[key] = newValue
-                return True
-            return False
+        return m._current().change_value(key, comparisonValue, newValue)[1]
 
-    def TryRemove(m, key: K) -> tuple[bool, V | None]:
-        """
-        Attempts to remove and return the value that has the specified key.
-        Returns (True, value) if the object was removed successfully; otherwise, (False, None).
-        """
-        s = m._getSegment(key)
-        with s.lock:
-            if key in s.data: return True, s.data.pop(key)
-            return False, None
+    def TryRemove(m, key: K, value: V|None|NIL = _NIL) -> tuple[bool, V | None]:
+        result, good= m._current().remove(key, value)
+        return good, result
 
-    def ToDict(m) -> dict[K, V]:
-        """Returns a snapshot of the dictionary as a standard dict."""
-        res = {}
-        for s in m._segments:
-            with s.lock: res.update(s.data)
-        return res
+    # TODO: Support size reduction by half when map.count/map.capacity < .25
+    def _current(m, checkSize: bool = False) -> _AtomicMap[K,V]:
+        if checkSize: return m._resizer.resize(m._map)
+        return m._resizer.finishResize() or m._map()
 
-    def __repr__(m) -> str:
-        return f"ConcurrentDict({repr(m.ToDict())})"
+    def __repr__(m) -> str: return f"{nameOf(type(m))}()"
+
+
+
+@generic
+class _AtomicMap[K,V](AtomicArray[tuple[K, V]]):
+    """
+    Internal fixed-size map implementation extending AtomicArray.
+    Uses double hashing for probe sequences.
+    """
+    __slots__ = ("_usedSlots", "_count", "version", "__weakref__")
+
+    def __init__(m, data: dict[K, V] | Iterable[tuple[K, V]] | None = None, size: int= None):
+        if data and not istype(data, dict): data = dict(data)
+        data= data or {}
+
+        size= max(size or 0, len(data), 16)
+        sz = 16
+        while sz < size: sz <<= 1  # double hashing currently depends on capacity as a power of 2
+
+        super().__init__(sz)
+        m._usedSlots = Atomic[int](0) # Number of non-None slots (items + tombstones)
+        m._count = Atomic[int](0) # Number of mapped entries
+        m.version = Atomic[int](0) # Increases with each change to this map
+
+        for k, v in data.items(): m.put(k, v) #TODO: Type checking??
+
+
+    def __len__(m) -> int: return m._count()
+
+    def __contains__(m, key: K) -> bool:
+        return m._findEntry(key)[0] >= 0
+
+    def __iter__(m) -> Iterator[tuple[K,V]]:
+        return filter(lambda tup: tup not in (_TOMBSTONE, None), super().__iter__())
+
+    @property
+    def load(m) -> float: return m._usedSlots() / m.capacity
+
+    @property
+    def capacity(m) -> int: return super().__len__()
+
+    def clear(m):
+        # Override clear to use None instead of defaultOf[T]() which might be ()
+        for i in range(m.capacity): m[i] = None
+
+    def get(m, key: K) -> tuple[V, bool]:
+        idx, item= m._findEntry(key)
+        return item[1] if item else None, idx >= 0
+
+    def _findEntry(m, key: K) -> tuple[int, tuple[K,V] | None]:
+        # Double hashing step: must be relatively prime to array size.
+        # For power-of-2 sizes, an odd number works.
+        h, sz = hash(key), m._size # NOTE: Accessing private state from super class for perf
+        h1, h2 = h % sz, ((h // sz) % sz) | 1
+        first_avail = None
+
+        for i in range(sz):
+            idx = (h1 + i * h2) % sz
+            item = m._data[idx] # NOTE: Accessing private state from super class for perf
+
+            if item is None: return ~idx, None
+            if item is _TOMBSTONE: first_avail = first_avail or ~idx; continue
+            if item[0] == key: return idx, item
+
+        if first_avail is None:
+            raise RuntimeError(f"Map full! counts: {m._count()} / {m._usedSlots()} sz: {sz} for key '{key}'")
+
+        return first_avail, _TOMBSTONE  # first_avail will be negative
+
+    def put(m, key: K, value: V, only_if_absent: bool = False) -> tuple[V|None, bool]:
+        while True:
+            idx, item = m._findEntry(key)
+
+            if idx >= 0:
+                if only_if_absent: return item[1], False
+
+                if (result := m.changeitem(idx, item, (key, value))) is not item: return result[1], False
+                m.version.inc()
+                return value, True
+
+            if m.changeitem(~idx, item, (key, value)) is item:
+                if item is None: m._usedSlots.inc()
+                m._count.inc(); m.version.inc()
+                return value, True
+
+    def remove(m, key: K, comperand: V | None | NIL = _NIL) -> tuple[V | None, bool]:
+        while True:
+            idx, item = m._findEntry(key)
+            if idx < 0: return None, False
+
+            if comperand is not _NIL and item[1] != comperand: return None, False
+            if m.changeitem(idx, item, _TOMBSTONE) is not item: continue
+
+            m._count.dec()
+            m.version.inc()
+            return item[1], True
+
+    def change_value(m, key: K, old_value: V, new_value: V) -> tuple[V|None, bool]:
+        while True:
+            idx, item = m._findEntry(key)
+            if idx < 0: return None, False
+            if item[1] != old_value: return item[1], False
+            if m.changeitem(idx, item, (key, new_value)) is item:
+                m.version.inc()
+                return new_value, True
+
+    class Resizer(Atomic[tuple]):
+        def resize(m, targetMap: Atomic[_AtomicMap[K,V]]):
+            map = targetMap()
+
+            if map.load < 0.75: return map
+
+            state= (targetMap, Atomic(type(map)(size= map.capacity * 2)), Atomic(0), Atomic(0))
+
+            while map.load >= 0.75 and m.change(None, state) is None:
+                if targetMap() is map and targetMap().load >= 0.75: break
+                m.value= None
+                map = targetMap()
+
+            return m.finishResize() or map
+
+        def finishResize(m) -> _AtomicMap[K,V]:
+            if (state:= m()) is None: return None
+            _targetMap, _pendingMap, _rehashIdx, _rehashCnt = state
+
+            map = _targetMap()
+            if (pending:= _pendingMap()) is None or pending is map: return map
+
+            _rehashCnt.inc()
+
+            while True:
+                ver = map.version()
+
+                while (idx := _rehashIdx.inc() - 1) < map.capacity:
+                    item = map[idx] #NOTE: Using superclass AtomicArray functionality
+                    if item is not None and item is not _TOMBSTONE:
+                        pending.put(item[0], item[1], only_if_absent=False)
+
+                if ver == map.version(): break
+                trace << f"[Warn ] <{current_thread().name}> map was changed {map.version() - ver} times during rehashing"
+                _rehashIdx.value = 0
+
+            _rehashCnt.dec()
+            while _rehashCnt() > 0: pass #spin wait until all participating threads have populated 'pending'
+
+            if (result:= _targetMap.change(map, pending)) is not pending:
+                #NOTE: targetMap can be safely changed during a resize, in which case pending is no longer used
+                _pendingMap.change(pending, None)
+                m.change(state, None)
+                return pending
+
+            return result
+
