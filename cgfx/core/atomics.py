@@ -1,4 +1,7 @@
+import sys
+
 import atomics
+import threading
 from atomics._impl.patomic import Patomic
 import ctypes
 import ctypes.util
@@ -14,7 +17,6 @@ from .generics import generic
 # Reference count primitives taking raw object addresses (PYFUNCTYPE keeps the GIL held; NULL is a no-op)
 _IncRef      = ctypes.PYFUNCTYPE(None, IntPtr)(("Py_IncRef", ctypes.pythonapi))
 _DecRef      = ctypes.PYFUNCTYPE(None, IntPtr)(("Py_DecRef", ctypes.pythonapi))
-
 
 _OpFunc      = ctypes.CFUNCTYPE(None, IntPtr, ctypes.c_int, IntPtr)
 _XchgFunc    = ctypes.CFUNCTYPE(None, IntPtr, IntPtr, ctypes.c_int, IntPtr)
@@ -68,7 +70,7 @@ class Atomic[T]:
         m._refStatus = 0
 
         if istype(value, ctypes._Pointer): value= m._targetOf(value);
-        if T is int and istype(value,(int, type(None))): value= ctypes.c_size_t(value or 0)
+        if T is int and istype(value,(int, type(None))): value= ctypes.c_longlong(value or 0)
         if T is bool and istype(value,(int, bool, type(None))): value= ctypes.c_bool(value or False)
 
         # ctypes '_type_' codes of the simple integral types an Atomic can operate on through a pointer
@@ -106,21 +108,20 @@ class Atomic[T]:
     @value.setter
     def value(m, value: T | None): m.swap(value)
 
-    @property
-    def _holdsRef(m) -> bool: return m._refStatus
-
-    def _idOf(m, o) -> int: return id(o) if m._holdsRef else int(o or 0)
+    def _idOf(m, o) -> int: return id(o) if m._refStatus else int(o or 0)
 
     def _toValue(m, addr: int) -> T:
-        if not m._holdsRef: return type(m._atom)(addr).value
+        if not m._refStatus: return type(m._atom)(addr).value
         return ctypes.cast(addr, ctypes.py_object).value if addr else None
 
+    #TODO: Support this when this object represents a pointer to a type
     def inc(m) -> T | None:
         if m._refStatus: raise NotImplementedError()
         res = m._buf_type()
         _FP_INC[m._idx](m._addr, _SEQ_CST, byref(res))
         return res.value + 1
 
+    #TODO: Support this when this object represents a pointer to a type
     def dec(m) -> T | None:
         if m._refStatus: raise NotImplementedError()
         res = m._buf_type()
@@ -129,7 +130,9 @@ class Atomic[T]:
 
     def swap(m, toVal: T | None) -> T | None:
         toAddr = m._idOf(toVal)
-        if m._refStatus: _IncRef(toAddr)  # the slot's reference must exist before the address is published
+        if m._refStatus:
+            keep = m()  # TODO: Need a way to defer releasing after current value is changed
+            _IncRef(toAddr)  # the slot's reference must exist before the address is published
 
         desired, old = m._buf_type(toAddr), m._buf_type()
         _FP_XCHG[m._idx](m._addr, byref(desired), _SEQ_CST, byref(old))
@@ -140,7 +143,9 @@ class Atomic[T]:
 
     def change(m, fromVal: T | None, toVal: T | None) -> T | None:
         fromAddr, toAddr = m._idOf(fromVal), m._idOf(toVal)
-        if m._refStatus: _IncRef(toAddr)  # the slot's reference must exist before the address is published
+        if m._refStatus:
+            keep = m()  # TODO: Need a way to defer releasing after current value is changed
+            _IncRef(toAddr)  # the slot's reference must exist before the address is published
 
         expected, desired = m._buf_type(fromAddr), m._buf_type(toAddr)
         ok = _FP_CMPXCHG[m._idx](m._addr, byref(expected), byref(desired), _SEQ_CST, _SEQ_CST)
@@ -158,8 +163,11 @@ class Atomic[T]:
     def __repr__(m) -> str: return repr(m.value)
     def __bool__(m): return bool(m.value)
     def __del__(m):
-        # If this object owns its reference (refStatus would be -1), then release it
-        if m._refStatus < 0: _DecRef(m._atom.value)
+        keep = m()  # TODO: Need a way to defer releasing after current value is changed
+        try:
+            # If this object owns its reference (refStatus would be -1), then release it
+            if m._refStatus < 0: _DecRef(m._atom.value)
+        except: pass
 
     def __call__(m) -> T:
         res = m._buf_type()
@@ -194,7 +202,7 @@ class AtomicArray[T]:
         default = types.defaultOf[T]()
         for i in range(m._size): m[i] = default
 
-    def __getitem__(m, index: int) -> T: return m._atomicref(index)()
+    def __getitem__(m, index: int) -> T: return m._atomicref(index)() # m._data[index] would be faster but unsafe
     def __setitem__(m, index: int, value: T): m._atomicref(index).value= value
 
     def __len__(m) -> int: return m._size
@@ -206,7 +214,7 @@ class AtomicArray[T]:
     def __del__(m):
         # We must explicitly clear the objects in the array to decrement their refcounts
         # before we free the underlying memory.
-        if not m._ptr: return
+        if not m._ptr or sys.is_finalizing(): return
 
         m.clear()
         del m._data
@@ -230,41 +238,28 @@ class AtomicArray[T]:
     @staticmethod
     def _allocate(size: int) -> int:
         alignment = ctypes.sizeof(IntPtr)
-        if os.name == 'nt':
-            # Windows: _aligned_malloc
-            ucrtbase = ctypes.windll.ucrtbase
-            _malloc = ucrtbase._aligned_malloc
-            _malloc.restype = IntPtr
-            _malloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
-            ptr = _malloc(size, alignment)
-            if not ptr:
-                raise MemoryError(f"Failed to allocate {size} bytes with {alignment} alignment")
-            ctypes.memset(ptr, 0, size)
-            return ptr
-        else:
-            # POSIX: posix_memalign
-            libc_name = ctypes.util.find_library("c")
-            libc = ctypes.CDLL(libc_name)
-            ptr = IntPtr()
-            res = libc.posix_memalign(ctypes.byref(ptr), alignment, size)
-            if res != 0:
-                raise MemoryError(f"posix_memalign failed with error {res}")
-            ctypes.memset(ptr.value, 0, size)
-            return ptr.value
+        if os.name == 'nt':  # Windows: _aligned_malloc
+            _malloc = ctypes.CFUNCTYPE(IntPtr, ctypes.c_size_t, ctypes.c_size_t)(("_aligned_malloc", ctypes.windll.ucrtbase))
+            ptr:int = _malloc(size, alignment)
+            if not ptr: raise MemoryError(f"Failed to allocate {size} bytes with {alignment} alignment")
+        else:  # POSIX: posix_memalign
+            libc = ctypes.CDLL(ctypes.util.find_library("c"))
+            voidp = IntPtr()
+            errNo = libc.posix_memalign(ctypes.byref(voidp), alignment, size)
+            if errNo != 0: raise MemoryError(f"posix_memalign failed with error {errNo}")
+            ptr= voidp.value
+
+        ctypes.memset(ptr, 0, size)
+        return ptr
 
     @staticmethod
     def _free(ptr: int):
-        if not ptr:
-            return
+        if not ptr: return
         if os.name == 'nt':
-            # Windows: _aligned_free
-            ucrtbase = ctypes.windll.ucrtbase
-            _afree = ucrtbase._aligned_free
-            _afree.argtypes = [IntPtr]
-            _afree(ptr)
+            _free = ctypes.CFUNCTYPE(None, IntPtr)(("_aligned_free", ctypes.windll.ucrtbase))
+            _free(ptr)
         else:
             # POSIX: free
-            libc_name = ctypes.util.find_library("c")
-            libc = ctypes.CDLL(libc_name)
+            libc = ctypes.CDLL(ctypes.util.find_library("c"))
             libc.free(IntPtr(ptr))
 
