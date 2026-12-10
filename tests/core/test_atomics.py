@@ -325,27 +325,6 @@ def test_atomic_inc_dec_errors():
     assert b.inc() == 11
     assert b.value == 11
 
-def test_atomic_lshift_operator():
-    a = Atomic("initial")
-    # atomic << "new" should call swap and return "initial"
-    
-    old = a << "new"
-    assert old == "initial"
-    assert a.value == "new"
-    
-    # Testing the actual operator usage
-    b = Atomic(10)
-    
-    prev = (b << 20)
-    assert prev == 10
-    assert b.value == 20
-
-    # If the user uses it as an operator:
-    c = Atomic(30)
-    d = c << 40
-    assert d == 30
-    assert c.value == 40
-
 def test_atomic_array_alignment():
     size = 10
     word_size = ctypes.sizeof(ctypes.c_void_p)

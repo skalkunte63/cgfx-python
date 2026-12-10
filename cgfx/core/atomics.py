@@ -1,17 +1,26 @@
 import sys
-
+import builtins
 import atomics
-import threading
-from atomics._impl.patomic import Patomic
+import os
 import ctypes
 import ctypes.util
-import os
+from pkgutil import resolve_name
+from collections.abc import Callable, Iterable, Iterator
+from atomics._impl.patomic import Patomic
 from typing import Iterator
 from builtins import isinstance as istype
-from ctypes import _SimpleCData as CData, byref, c_void_p as IntPtr
+from ctypes import _SimpleCData as CData, byref, c_void_p as IntPtr, py_object as pyObject, _Pointer
 
 from . import Try, types, trace
 from .generics import generic
+from .types import defaultOf
+
+fmt: Callable[...,str] # Placeholder symbol declaration for internal function
+
+globals()["__builtins__"] = {
+        **vars(builtins),
+        "fmt": lambda *args, **kwargs: __builtins__.__setitem__("fmt", (fn := resolve_name("cgfx.strings:formatAsLine"))) or fn(*args, **kwargs),
+    }
 
 
 # Reference count primitives taking raw object addresses (PYFUNCTYPE keeps the GIL held; NULL is a no-op)
@@ -28,21 +37,126 @@ _FP_CMPXCHG : list[_CmpXchgFunc] = [None] * 34
 _FP_INC     : list[_OpFunc]      = [None] * 34
 _FP_DEC     : list[_OpFunc]      = [None] * 34
 
-def _ensure_cached(w: int) -> int:
-    assert 0 < w <= 16
+def _ensure_cached(width: int) -> int:
+    assert 0 < width <= 16
 
-    if _FP_LOAD[idx_u:= w << 1] is not None: return w
+    if _FP_LOAD[idx_u:= width << 1] is not None: return width
 
-    ops = Patomic.ops(w)
+    ops = Patomic.ops(width)
     idx_s = idx_u + 1
     _FP_LOAD[idx_u] = _FP_LOAD[idx_s] = ops.fp_load
     _FP_XCHG[idx_u] = _FP_XCHG[idx_s] = ops.xchg_ops.fp_exchange
     _FP_CMPXCHG[idx_u] = _FP_CMPXCHG[idx_s] = ops.xchg_ops.fp_cmpxchg_strong
     _FP_INC[idx_u], _FP_DEC[idx_u] = ops.unsigned_ops.fp_fetch_inc, ops.unsigned_ops.fp_fetch_dec
     _FP_INC[idx_s], _FP_DEC[idx_s] = ops.signed_ops.fp_fetch_inc, ops.signed_ops.fp_fetch_dec
-    return w
+    return width
 
 _SEQ_CST = atomics.MemoryOrder.SEQ_CST.value
+
+# ctypes '_type_' codes of the simple integral types an Atomic can operate on through a pointer
+_SUPPORTED, _SIGNED = "bBhHiIlLqQ?O", "bhilq"
+_PO_TYPES = (pyObject, IntPtr)
+
+class _ValueType:
+    @staticmethod
+    def idOf(o, t: type= IntPtr) -> IntPtr|int: return t(int(o or 0))
+
+    @staticmethod
+    def toObj(atom: CData): return atom.value
+
+    @staticmethod
+    def addRef(addr: IntPtr|int): return addr
+
+    @staticmethod
+    def decRef(addr: IntPtr|int): return addr
+
+
+class _RefType:
+    @staticmethod
+    def idOf(o, t) -> IntPtr|int: return IntPtr(id(o))
+
+    @staticmethod
+    def toObj(atom: CData): return (pyObject.from_buffer(atom) if atom else atom).value
+
+    @staticmethod
+    def addRef(addr: IntPtr|int): _IncRef(addr); return addr
+
+    @staticmethod
+    def decRef(addr: IntPtr|int):
+        try:
+            _DecRef(addr); return addr
+        except:
+            return addr
+
+def _toCData(obj: CData | ctypes._Pointer) -> CData:
+    if istype(obj, CData):
+        return IntPtr.from_buffer(obj) if istype(obj, _PO_TYPES) else obj
+
+    if istype(obj, _Pointer): return _toCData(obj.contents)
+
+    raise TypeError(f"Atomic functions must be called with ctypes simple types.")
+
+def Exchange(slot: ctypes._Pointer | CData, toVal):
+    value= _toCData(slot)
+
+    idx = (ctypes.sizeof(value) << 1) + (value._type_ in _SIGNED)
+    objType= _RefType if (value._type_ == "P") else _ValueType
+    bufType= type(value)
+
+    keep= objType.toObj(value) #keep old value alive until method exit
+    toAddr, old = objType.addRef(objType.idOf(toVal, bufType)), objType.idOf(0, bufType)
+    _FP_XCHG[idx](byref(value), byref(toAddr), _SEQ_CST, byref(old))
+
+    oldVal = objType.toObj(old)
+    objType.decRef(old)  # the slot's reference to the old value was transferred to us
+    return oldVal
+
+def CompareXchg(slot: ctypes._Pointer | CData, fromVal, toVal):
+    value= _toCData(slot)
+
+    idx = (ctypes.sizeof(value) << 1) + (value._type_ in _SIGNED)
+    objType= _RefType if (value._type_ == "P") else _ValueType
+    bufType= type(value)
+
+    keep= objType.toObj(value)
+    fromAddr, toAddr = objType.idOf(fromVal, bufType), objType.addRef(objType.idOf(toVal, bufType))
+    ok = _FP_CMPXCHG[idx](byref(value), byref(fromAddr), byref(toAddr), _SEQ_CST, _SEQ_CST)
+
+    res= fromVal if ok else objType.toObj(fromAddr)
+    objType.decRef(fromAddr if ok else toAddr)  # toVal was not stored
+    return res
+
+def AtomicIncr(slot: ctypes._Pointer | CData):
+    value= _toCData(slot)
+
+    idx = (ctypes.sizeof(value) << 1) + (value._type_ in _SIGNED)
+    objType= _RefType if (value._type_ == "P") else _ValueType
+    if objType is _RefType: raise NotImplementedError()
+
+    res = objType.idOf(0, type(value))
+    _FP_INC[idx](byref(value), _SEQ_CST, byref(res))
+    return objType.toObj(res) + 1
+
+def AtomicDecr(slot: ctypes._Pointer | CData):
+    value= _toCData(slot)
+
+    idx = (ctypes.sizeof(value) << 1) + (value._type_ in _SIGNED)
+    objType= _RefType if (value._type_ == "P") else _ValueType
+    if objType is _RefType: raise NotImplementedError()
+
+    res = objType.idOf(0, type(value))
+    _FP_DEC[idx](byref(value), _SEQ_CST, byref(res))
+    return objType.toObj(res) - 1
+
+def AtomicRead(slot: ctypes._Pointer | CData):
+    value= _toCData(slot)
+
+    idx = (ctypes.sizeof(value) << 1) + (value._type_ in _SIGNED)
+    objType= _RefType if (value._type_ == "P") else _ValueType
+
+    res = objType.idOf(0, type(value))
+    _FP_LOAD[idx](byref(value), _SEQ_CST, byref(res))
+    return objType.toObj(res)
 
 @generic
 class Atomic[T]:
@@ -53,13 +167,15 @@ class Atomic[T]:
     to the object it points to; the reference counting is done explicitly by the Atomic.
     """
 
-    __slots__ = ("_atom", "_addr", "_idx", "_refStatus", "_buf_type")
+    __slots__ = ("_atom", )
 
     class owned(IntPtr):
         """A slot allocated by the Atomic itself; its reference is released when the Atomic is deleted."""
         def __init__(m, value: T | None = None):
-            _IncRef(id(value))
             super().__init__(id(value))
+            _RefType.addRef(m)
+
+        def __del__(m): _RefType.decRef(m)
 
     def __new__(cls, value: T | None = None):
         if cls is not Atomic: return object.__new__(cls)
@@ -67,33 +183,21 @@ class Atomic[T]:
         return object.__new__(cls[tgtType])
 
     def __init__(m, value: T | None = None):
-        m._refStatus = 0
-
         if istype(value, ctypes._Pointer): value= m._targetOf(value);
         if T is int and istype(value,(int, type(None))): value= ctypes.c_longlong(value or 0)
         if T is bool and istype(value,(int, bool, type(None))): value= ctypes.c_bool(value or False)
 
-        # ctypes '_type_' codes of the simple integral types an Atomic can operate on through a pointer
-        supportedCodes, signedCodes = "bBhHiIlLqQ?O", "bhilq"
-
-        if istype(value, CData) and value._type_ not in supportedCodes:
-            raise TypeError(f"Atomic does not support type {type(value).__name__}; expected py_object or an integral type")
+        if istype(value, CData) and value._type_ not in _SUPPORTED:
+            raise TypeError(f"Atomic does not support ctype {fmt(type(value))}; expected py_object or an integral type")
 
         # an existing py_object slot is reinterpreted in place as a raw address (from_buffer keeps its memory alive)
-        if istype(value, ctypes.py_object): value= IntPtr.from_buffer(value)
+        if istype(value, pyObject): value= IntPtr.from_buffer(value)
         m._atom : CData = value if istype(value, CData) else Atomic.owned(value)
-
-        width = _ensure_cached(ctypes.sizeof(m._atom))
-
-        m._refStatus = (m._atom._type_ == "P") | -istype(m._atom, Atomic.owned)
-        m._addr = ctypes.addressof(m._atom)
-        m._idx = (width << 1) + (m._atom._type_ in signedCodes)
-        m._buf_type = IntPtr if m._refStatus else type(m._atom)
 
     @staticmethod
     def _targetTypeOf(ptr: ctypes._Pointer | T) -> type:
         if not istype(ptr, ctypes._Pointer) or not ptr: return None
-        if (target := ptr._type_) is ctypes.py_object: target= Try(lambda: type(ptr.contents.value or object()))
+        if (target := ptr._type_) is pyObject: target= Try(lambda: type(ptr.contents.value or object()))
         return target or object
 
     @staticmethod
@@ -108,71 +212,23 @@ class Atomic[T]:
     @value.setter
     def value(m, value: T | None): m.swap(value)
 
-    def _idOf(m, o) -> int: return id(o) if m._refStatus else int(o or 0)
-
-    def _toValue(m, addr: int) -> T:
-        if not m._refStatus: return type(m._atom)(addr).value
-        return ctypes.cast(addr, ctypes.py_object).value if addr else None
-
-    #TODO: Support this when this object represents a pointer to a type
     def inc(m) -> T | None:
-        if m._refStatus: raise NotImplementedError()
-        res = m._buf_type()
-        _FP_INC[m._idx](m._addr, _SEQ_CST, byref(res))
-        return res.value + 1
+        return AtomicIncr(m._atom)
 
-    #TODO: Support this when this object represents a pointer to a type
     def dec(m) -> T | None:
-        if m._refStatus: raise NotImplementedError()
-        res = m._buf_type()
-        _FP_DEC[m._idx](m._addr, _SEQ_CST, byref(res))
-        return res.value - 1
+        return AtomicDecr(m._atom)
 
     def swap(m, toVal: T | None) -> T | None:
-        toAddr = m._idOf(toVal)
-        if m._refStatus:
-            keep = m()  # TODO: Need a way to defer releasing after current value is changed
-            _IncRef(toAddr)  # the slot's reference must exist before the address is published
-
-        desired, old = m._buf_type(toAddr), m._buf_type()
-        _FP_XCHG[m._idx](m._addr, byref(desired), _SEQ_CST, byref(old))
-
-        oldVal = m._toValue(old.value)
-        if m._refStatus: _DecRef(old.value)  # the slot's reference to the old value was transferred to us
-        return oldVal
+        return Exchange(m._atom, toVal)
 
     def change(m, fromVal: T | None, toVal: T | None) -> T | None:
-        fromAddr, toAddr = m._idOf(fromVal), m._idOf(toVal)
-        if m._refStatus:
-            keep = m()  # TODO: Need a way to defer releasing after current value is changed
-            _IncRef(toAddr)  # the slot's reference must exist before the address is published
+        return CompareXchg(m._atom, fromVal, toVal)
 
-        expected, desired = m._buf_type(fromAddr), m._buf_type(toAddr)
-        ok = _FP_CMPXCHG[m._idx](m._addr, byref(expected), byref(desired), _SEQ_CST, _SEQ_CST)
-
-        if not m._refStatus: return m._toValue(expected.value)
-        if not ok:
-            _DecRef(toAddr)  # toVal was not stored
-            return m._toValue(expected.value)
-
-        _DecRef(fromAddr)  # the slot's reference to fromVal was transferred to us; the caller still holds fromVal
-        return fromVal
-
-    def __lshift__(m, toVal: T | None) -> T | None: return m.swap(toVal)
     def __str__(m) -> str: return str(m.value)
     def __repr__(m) -> str: return repr(m.value)
     def __bool__(m): return bool(m.value)
-    def __del__(m):
-        keep = m()  # TODO: Need a way to defer releasing after current value is changed
-        try:
-            # If this object owns its reference (refStatus would be -1), then release it
-            if m._refStatus < 0: _DecRef(m._atom.value)
-        except: pass
-
-    def __call__(m) -> T:
-        res = m._buf_type()
-        _FP_LOAD[m._idx](m._addr, _SEQ_CST, byref(res))
-        return m._toValue(res.value)
+    def __del__(m): m._atom = None  # Will release any owned object reference (see class owned above)
+    def __call__(m) -> T: return AtomicRead(m._atom)
 
 
 ################################################################################
@@ -182,58 +238,60 @@ class AtomicArray[T]:
     An array of Python objects allocated with machine word alignment.
     Uses platform-specific aligned allocation to ensure memory boundaries.
     """
-    __slots__ = ("_ptr", "_size", "_data")
+    __slots__ = ("_base", "_len", "_data", "_elemSize")
 
     def __init__(m, size: int):
-        m._size, m._ptr, m._data = size, 0, None
+        m._len, m._base, m._data, m._elemSize = size, 0, None, ctypes.sizeof(pyObject)
 
-        m._ptr = m._allocate(size * ctypes.sizeof(IntPtr))
-        m._data = (ctypes.py_object * size).from_address(m._ptr) # Create a ctypes array[py_object] view over the allocated memory
+        m._base = m._allocate(size * m._elemSize) #TODO: use native ctype for integeral python types
+        m._data = (pyObject * size).from_address(m._base) # Create a ctypes array[py_object] view over the allocated memory
+
+        assert ctypes.addressof(m._data) == m._base
 
         m.clear()
 
     def swapitem(m, index: int, value: T) -> T:
-        return m._atomicref(index).swap(value)
+        return Exchange(m._ref(index), value)
 
     def changeitem(m, index: int, fromVal: T, toVal: T) -> T:
-        return m._atomicref(index).change(fromVal, toVal)
+        return CompareXchg(m._ref(index), fromVal, toVal)
 
     def clear(m):
-        default = types.defaultOf[T]()
-        for i in range(m._size): m[i] = default
+        default = defaultOf[T]()
+        for i in range(m._len): m[i] = default
 
-    def __getitem__(m, index: int) -> T: return m._atomicref(index)() # m._data[index] would be faster but unsafe
-    def __setitem__(m, index: int, value: T): m._atomicref(index).value= value
+    def __getitem__(m, index: int) -> T:
+        return AtomicRead(m._ref(index))
 
-    def __len__(m) -> int: return m._size
+    def __setitem__(m, index: int, value: T):
+        Exchange(m._ref(index), value)
+
+    def __len__(m) -> int: return m._len
 
     def __iter__(m) -> Iterator[T]:
-        for i in range(m._size):
-            yield m[i]
+        base, step = m._base, m._elemSize
+        for addr in range(base, base + m._len * step, step):
+            yield AtomicRead(pyObject.from_address(addr))
 
     def __del__(m):
+        if not m._base or sys.is_finalizing(): return
+
         # We must explicitly clear the objects in the array to decrement their refcounts
         # before we free the underlying memory.
-        if not m._ptr or sys.is_finalizing(): return
-
         m.clear()
         del m._data
 
-        m._free(m._ptr)
+        m._free(m._base)
 
     @property
     def address(m) -> int:
         """The memory address of the first element in the array."""
-        return m._ptr
+        return m._base
 
-    def __repr__(m) -> str: return f"{types.nameOf(type(m))}({m._size})"
+    def __repr__(m) -> str: return f"{types.nameOf(type(m))}({m._len})"
 
-    def _atomicref(m, index: int) -> Atomic[T]:
-        if not 0 <= index < m._size:
-            raise IndexError(f"Array index {index} out of range [0, {m._size})")
-
-        ptr= ctypes.cast(m._ptr + index * ctypes.sizeof(ctypes.py_object), ctypes.POINTER(ctypes.py_object))
-        return Atomic[T](ptr)
+    def _ref(m, index: int) -> pyObject:
+        return pyObject.from_address(m._base + index * m._elemSize)
 
     @staticmethod
     def _allocate(size: int) -> int:
@@ -263,3 +321,5 @@ class AtomicArray[T]:
             libc = ctypes.CDLL(ctypes.util.find_library("c"))
             libc.free(IntPtr(ptr))
 
+#Module initializer
+[_ensure_cached(1<<x) for x in range(4)]
