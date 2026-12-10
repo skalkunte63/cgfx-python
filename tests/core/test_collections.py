@@ -1,8 +1,9 @@
 import unittest
 import threading
+import time
 from typing import TypeVar
 
-from cgfx.core.collections import ConcurrentMap, Map
+from cgfx.core.collections import ConcurrentQue, ConcurrentMap, Map
 from cgfx.core.ustr import ustr
 from cgfx.core.types import asType
 
@@ -183,7 +184,7 @@ class TestConcurrentMap(unittest.TestCase):
         self.assertFalse("b" in cd)
 
     def test_concurrency(self):
-        cd = ConcurrentMap[int, int]()
+        cd = ConcurrentMap[int, int](None, 2000)
         num_threads = 10
         ops_per_thread = 1000
 
@@ -338,6 +339,187 @@ class TestConcurrentMap(unittest.TestCase):
         for t in reader_threads: t.join()
 
         self.assertEqual(len(errors), 0, f"Encountered errors during read/write concurrency: {errors}")
+
+class TestConcurrentQue(unittest.TestCase):
+    def test_basic_ops(self):
+        q = ConcurrentQue[int]()
+        self.assertEqual(q.count, 0)
+
+        q.enqueue(1)
+        q.enqueue(2)
+        self.assertEqual(q.count, 2)
+
+        self.assertEqual(q.tryPeek(), 1)
+        self.assertEqual(q.count, 2)
+
+        self.assertEqual(q.dequeue(), 1)
+        self.assertEqual(q.count, 1)
+
+        self.assertEqual(q.dequeue(), 2)
+        self.assertEqual(q.count, 0)
+
+        self.assertIsNone(q.dequeue())
+        self.assertIsNone(q.tryPeek())
+
+    def test_init_with_data(self):
+        q = ConcurrentQue[int]([1, 2, 3])
+        self.assertEqual(q.count, 3)
+        self.assertEqual(q.dequeue(), 1)
+        self.assertEqual(q.dequeue(), 2)
+        self.assertEqual(q.dequeue(), 3)
+        self.assertIsNone(q.dequeue())
+
+    def test_type_inference(self):
+        # Infer from list
+        q = ConcurrentQue([1, 2, 3])
+        self.assertEqual(q.dequeue(), 1)
+        self.assertIsInstance(q, ConcurrentQue[int])
+
+        # Infer from sequence
+        q2 = ConcurrentQue(["a", "b"])
+        self.assertEqual(q2.dequeue(), "a")
+        self.assertIsInstance(q2, ConcurrentQue[str])
+
+        # Infer from iterator
+        q2 = ConcurrentQue(iter([1j, 2j]))
+        self.assertEqual(q2.dequeue(), 1j)
+        self.assertIsInstance(q2, ConcurrentQue[complex])
+
+        # Default to object if empty
+        q3 = ConcurrentQue([])
+        q3.enqueue(1.5)
+        self.assertIsInstance(q3, ConcurrentQue[object], f"type is: {type(q3)}")
+        self.assertEqual(q3.dequeue(), 1.5)
+        self.assertIsInstance(ConcurrentQue(), ConcurrentQue[object])
+
+    def test_none_enqueue(self):
+        q = ConcurrentQue[int]()
+        with self.assertRaises(ValueError):
+            q.enqueue(None)
+
+    def test_clear(self):
+        q = ConcurrentQue[int]([1, 2, 3])
+        q.clear()
+        self.assertEqual(q.count, 0)
+        self.assertIsNone(q.dequeue())
+
+    def test_iter(self):
+        q = ConcurrentQue[int]([1, 2, 3])
+        items = [*q]
+        self.assertEqual(items, [1, 2, 3])
+
+    def test_concurrency_producers(self):
+        q = ConcurrentQue[int](None, 2000)
+        num_threads = 5
+        items_per_thread = 1000
+
+        def producer(start_val):
+            for i in range(items_per_thread):
+                q.enqueue(start_val + i)
+
+        threads = [threading.Thread(target=producer, args=(i * items_per_thread,)) for i in range(num_threads)]
+        for t in threads: t.start()
+
+        deadline = time.time() + 15
+        for t in threads:
+            t.join(timeout=max(0, deadline - time.time()))
+            if t.is_alive(): self.fail("Producer thread hung")
+
+        q.tryPeek()
+        self.assertEqual(q.count, num_threads * items_per_thread)
+
+        results = set()
+        while (item := q.dequeue()) is not None:
+            results.add(item)
+            if time.time() > deadline + 5: self.fail("Dequeue loop hung")
+
+        self.assertEqual(len(results), num_threads * items_per_thread)
+
+    def test_concurrency_consumers(self):
+        num_items = 5000
+        q = ConcurrentQue[int](range(num_items))
+
+        consumed = []
+        lock = threading.Lock()
+
+        def consumer():
+            start = time.time()
+            while time.time() - start < 10:
+                item = q.dequeue()
+                if item is None: break
+                with lock:
+                    consumed.append(item)
+
+        num_threads = 2
+        threads = [threading.Thread(target=consumer) for _ in range(num_threads)]
+        for t in threads: t.start()
+
+        deadline = time.time() + 15
+        for t in threads:
+            t.join(timeout=max(0, deadline - time.time()))
+            if t.is_alive(): self.fail("Consumer thread hung")
+
+        self.assertEqual(len(consumed), num_items)
+        self.assertEqual(len(set(consumed)), num_items)
+        self.assertEqual(q.count, 0)
+
+    def test_concurrent_producer_consumer(self):
+        q = ConcurrentQue[int](minCapacity=32)
+        num_items = 5000
+
+        def producer():
+            for i in range(num_items):
+                q.enqueue(i)
+
+        consumed = []
+
+        def consumer():
+            start = time.time()
+            while len(consumed) < num_items and time.time() - start < 15:
+                item = q.dequeue()
+                if item is not None:
+                    consumed.append(item)
+
+        tp = threading.Thread(target=producer)
+        tc = threading.Thread(target=consumer)
+
+        tp.start()
+        tc.start()
+
+        tp.join(timeout=20)
+        tc.join(timeout=20)
+
+        if tp.is_alive() or tc.is_alive(): self.fail("Producer or Consumer thread hung")
+
+        self.assertEqual(len(consumed), num_items)
+        for i in range(num_items):
+            self.assertEqual(consumed[i], i)
+
+    def test_resizing_under_load(self):
+        num_producers = 5
+        items_per_producer = 500
+
+        q = ConcurrentQue[int](minCapacity=num_producers * 64)
+
+        def producer():
+            for i in range(items_per_producer):
+                q.enqueue(i)
+
+        threads = [threading.Thread(target=producer) for _ in range(num_producers)]
+        for t in threads: t.start()
+
+        deadline = time.time() + 20
+        for t in threads:
+            t.join(timeout=max(0, deadline - time.time()))
+            if t.is_alive(): self.fail("Resizing producer thread hung")
+
+        self.assertEqual(q.count, num_producers * items_per_producer)
+
+        count = 0
+        while q.dequeue() is not None:
+            count += 1
+            if time.time() > deadline + 5: self.fail("Dequeue after resize hung")
+        self.assertEqual(count, num_producers * items_per_producer)
 
 if __name__ == '__main__':
     unittest.main()
