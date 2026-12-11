@@ -3,6 +3,7 @@ from inspect import isfunction
 
 from cgfx.core.generics import generic, generic_cache, get_args
 from cgfx.core.types import defaultOf, getMetaclass, getBases, getInterfaces, getOuterClass, getHierarchy
+from cgfx.core.collections import ConcurrentQue, ConcurrentMap, Map
 from cgfx.strings import formatAsLine as fmt, format_as_table
 from cgfx.core import trace
 
@@ -230,6 +231,47 @@ class TestGenerics(unittest.TestCase):
         projector = projectAs[int]
         self.assertEqual(projector(5), 5)
         self.assertIsNone(projector("5"))
+
+    def test_concurrent_realization(self):
+        import threading
+        results = []
+        def realize():
+            # Realize the same type in multiple threads
+            res = ConcurrentMap[int,str]
+            map= res()
+            map.GetOrAdd(5,"Sunil")
+            results.append(res)
+
+        threads = [threading.Thread(target=realize) for _ in range(20)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+
+        # Check if all results are the same instance
+        first_res = results[0]
+        for i, res in enumerate(results):
+            self.assertIs(res, first_res, f"Thread {i} got a different type instance")
+
+    def test_concurrent_realization_func(self):
+        import threading
+        @generic
+        def concurrent_func[T](x: T) -> T: return x
+
+        results = []
+        def realize():
+            # Realize the same function in multiple threads
+            res = concurrent_func[float]
+            results.append(res)
+
+        threads = [threading.Thread(target=realize) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        # Check if all results are the same instance
+        first_res = results[0]
+        for i, res in enumerate(results):
+            self.assertIs(res, first_res, f"Thread {i} got a different function instance")
 
 @generic
 class DerivedGenericDecorated[S](BaseGeneric[S]):

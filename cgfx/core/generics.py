@@ -14,11 +14,13 @@ from builtins import isinstance as istype
 from . import trace, Try
 from ..iterables import flatmap, first, unique
 
+#DONE: when T is a generic alias like tuple[K,V], T should be realized using the __origin__ type
 #TODO: Add support for more generic type parameters like: Ellipsis, TypeVarTuple, etc.
 #TODO: Add type parameter default support, possible covariance and contravariance.
 #TODO: Realization should preserve and update TypeVar references in annotations
-#TODO: Support @generic on class methods with independent TypeVars
+#TODO: Support @generic on class or static methods with independent TypeVars
 #TODO: Generic funcs should have a realized name perhaps.
+#TODO: Ensure support for generic static class methods and possibly other native callables
 
 # 'fmt' is internal to this module. It is installed into a module-private __builtins__ rather
 # than into module globals, so it resolves as a bare name throughout this file but is not
@@ -38,44 +40,7 @@ globals()["__builtins__"] = {
     }
 
 # generic_cache caches realized generic classes and functions.
-generic_cache : 'ConcurrentMap[tuple,type]|dict' = {}
-
-class _TypeCache:
-    """
-    Bootstrapping wrapper for generic_cache.
-
-    Ensures that generic_cache is upgraded to a concurrent map on first access.
-    """
-    __slots__ = ()
-    _cache_stage = threading.local()
-
-
-    def __getitem__(m, key):
-        return generic_cache.get(key, None)
-
-    def __setitem__(m, key, value):
-        if m._cache_stage: m.tryUpgrade()
-        generic_cache[key] = value
-
-    @classmethod
-    def getIsUpgrading(cls): return getattr(cls._cache_stage, 'value', False)
-
-    @classmethod
-    def setIsUpgrading(cls, value): cls._cache_stage.value= value
-
-    @classmethod
-    def tryUpgrade(cls) -> None:
-        global generic_cache
-
-        if type(generic_cache) is not dict or cls.getIsUpgrading(): return
-
-        cls.setIsUpgrading(True)
-        generic_cache = Try(lambda: resolve_name("cgfx.core.collections:ConcurrentMap")[tuple, type](generic_cache, 1024)) or generic_cache
-        cls.setIsUpgrading(False)
-
-        if type(generic_cache) is not dict:
-            cls._cache_stage= None
-            trace << f"<{threading.current_thread().name}> [Warn ] generic_cache upgraded"
+generic_cache : 'ConcurrentMap[tuple,type]|dict'
 
 
 def get_args(cls: type) -> tuple[type, ...]:
@@ -94,12 +59,11 @@ def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | 
 
     def realizeBase(base: type) -> type: return _realizeGeneric(base, mapping) if _isUnrealizedGeneric(base) else base
 
-    typeCache= _TypeCache()
     mapping= _TypeMapping(cls).resolveArgs(args) # NOTE: 'args' should match the spec: _TypeMapping | type | TypeVar | Iterable[type|TypeVar]
     cls= _get_generic_origin(cls)
     typeKey= (cls, mapping.args, outerType)
 
-    if res := typeCache[typeKey]: return res
+    if res := generic_cache.get(typeKey, None): return res
 
     trace << f"<Begin> Realizing {cls.__name__}{mapping}; (outer: {fmt(outerType)})"
 
@@ -117,7 +81,7 @@ def _realizeGeneric(cls: type, args: type | tuple[type, ...], outerType: type | 
             outerTypes= filter(_isParameterizedType, (outerType, *enumOuterClasses(outerType)))
             mapping= reduce(lambda m, ot:m.extend(_TypeMapping(ot)), outerTypes, mapping)
 
-        typeCache[typeKey] = _amendClosures(new_cls, baseCls, mapping)
+        new_cls = generic_cache.setdefault(typeKey, _amendClosures(new_cls, baseCls, mapping))
 
         #TODO: Remove this in favor of parsing the type name or evaluating it
         if module := sys.modules.get(cls.__module__): setattr(module, new_cls.__qualname__, new_cls) # To support cgfx.core.types.getOuterClass()
@@ -134,19 +98,18 @@ def _makeGenerictype(cls):
     if hasattr(cls, "__origin__"): setattr(cls, "__origin__", cls)
     return cls
 
-#TODO: Ensure support for static class methods and possibly other native callables
 def _makeGenericfunc(f):
     if not istype(f, function) or not (tvars := get_params(f)): raise TypeError(f"{fmt(f)} is not a generic function, '@generic' is not applicable")
     argc= len(tvars)
 
     class factory[*Ts]:
         def __class_getitem__(cls, types: type | tuple[type, ...]):
-            global generic_cache
             args = types if istype(types, tuple) else (types,)
             typeKey= (f, args, None)
-            if fn := generic_cache.get(args, None): return fn
+            if fn := generic_cache.get(typeKey, None): return fn
+
             if len(args) != argc: raise TypeError(f"{f.__name__}{list(tvars)} expects {argc} type argument(s), got {len(args)}")
-            generic_cache[typeKey]= (fn := _amendFnClosure(f, _TypeMapping(tvars, args)))
+            fn= generic_cache.setdefault(typeKey, _amendFnClosure(f, _TypeMapping(tvars, args)))
             fn.__args__= args
             return fn
 
@@ -166,9 +129,10 @@ def _amendFnClosure(func: function, mappings: Iterable[tuple[type | TypeVar, typ
         from .types import typename
         def toCell(val): return (lambda: val).__closure__[0]
         def _areSame(a, b): return a is b or (istype(a, TypeVar) and istype(b, TypeVar) and a.__name__ == b.__name__)
+        def runtimeType(t: type): return t.__origin__ if istype(t, GenericAlias) else t
 
         data = cell.cell_contents
-        if not (new_cell:= first(toCell(new) for old, new in mappings if _areSame(data, old))): return cell
+        if not (new_cell:= first(toCell(runtimeType(new)) for old, new in mappings if _areSame(data, old))): return cell
 
         if _areSame(new_cell.cell_contents, data) and istype(new_cell.cell_contents, TypeVar):
             raise TypeError(f"Unresolved reference to generic parameter '{typename(data)}'")
@@ -221,7 +185,6 @@ def _editMembers(new_cls: type, srcCls: type= None, mappings: Iterable[tuple[typ
 
     for mbrName, mbr in membersOf(srcCls, lambda name: name not in excludedNames):
         if (newMbr:= amendMember(mbr)) and newMbr is not mbr: yield mbrName, newMbr
-
 
 def _remakeType(cls: type, overrides: dict[str, Any] = None, mapBase: Callable[[type],type]= None, mappings: Iterable[tuple[TypeVar | type, type]]= None, *, defaults: dict= None) -> type:
     """Remake a type with the given overrides and/or base mapping."""
@@ -320,3 +283,52 @@ class _NestedType:
     def __repr__(m): return f"_NestedType({m._nested.__qualname__}, enclosing={m._enclosing.__name__})"
     def __getattribute__(m, name): return object.__getattribute__(m, name) if name in ("_nested", "_enclosing","__qualname__") else getattr(m._nested, name)
     def __getattr__(m, name): return getattr(m._nested, name)
+
+
+def _init_module():
+    global generic_cache
+
+    class _bootCache(dict):
+        """
+        Bootstrapping wrapper for generic_cache.
+
+        Ensures that generic_cache is upgraded to a concurrent map as soon as the ConcurrentMap[K, V] type is realizable.
+        """
+        def __init__(m):
+            super().__init__(m)
+            m._isUpgrading = threading.local()
+            m._lock = threading.RLock()
+
+        def setdefault(m, key, default = None, /):
+            return m._tryUpgrade().setdefault(key, default)
+
+        @property
+        def isUpgrading(m) -> bool: return getattr(m._isUpgrading, 'value', False)
+        @isUpgrading.setter
+        def isUpgrading(m, value: bool): m._isUpgrading.value= value
+
+        def _tryUpgrade(m) -> None:
+            global generic_cache
+
+            if generic_cache is not m: return generic_cache
+            if m.isUpgrading: return super()
+
+            with m._lock:
+                if generic_cache is not m: return generic_cache
+
+                m.isUpgrading = True # recursive guard
+                upgrade = Try(lambda: resolve_name("cgfx.core.collections:ConcurrentMap")[tuple, type](generic_cache, 1024))
+                m.isUpgrading = False
+
+                if upgrade:
+                    generic_cache = upgrade
+                    trace << f"<{threading.current_thread().name}> [Warn ] generic_cache upgraded"
+                    return generic_cache
+
+            return super()
+
+    generic_cache = _bootCache()
+    return
+
+#Module initializer
+_init_module()
